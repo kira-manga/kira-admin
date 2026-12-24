@@ -22,5 +22,7 @@ describe('live catalog link', () => {
     expect(anchor).toContain('rel="noopener noreferrer"');
     expect(html).not.toContain('api.kiramanga.me');
     expect(html).not.toContain('/api/v1/source-config/catalog');
+    expect(html).toContain('aria-current="page"');
+    expect(html).toContain('aria-label="Sign out"');
   });
 });

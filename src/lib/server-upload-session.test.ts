@@ -62,12 +62,13 @@ describe('mounted Pages upload signed-session boundary', () => {
       Accept: 'application/json, application/problem+json', Authorization: 'Bearer fixture-upload-jwt',
       'Content-Type': 'multipart/form-data; boundary=fixture', 'Content-Length': 4,
     } });
-    expect(upstreamRequest.setTimeout).toHaveBeenCalledWith(65_000, expect.any(Function));
+    expect(upstreamRequest.setTimeout).toHaveBeenCalledWith(55_000, expect.any(Function));
     input.stream.end('data');
     transport.http.mock.calls[0][2](upstreamResponse);
     upstreamResponse.end('{"id":"synthetic-media"}');
     await work;
     expect(output.stream.statusCode).toBe(201);
+    expect(output.headers.get('cache-control')).toBe('no-store, no-transform');
     expect(output.body()).toBe('{"id":"synthetic-media"}');
     expect(output.body()).not.toContain(input.session.token);
     expect(transport.https).not.toHaveBeenCalled();
@@ -94,8 +95,88 @@ describe('mounted Pages upload signed-session boundary', () => {
     const { default: handler } = await import('../pages/api/tutorial-media-upload');
     await handler(input.stream, output.stream);
     expect(output.stream.statusCode).toBe(status);
+    expect(output.headers.get('cache-control')).toBe('no-store, no-transform');
+    if (status === 401) {
+      expect(output.headers.get('www-authenticate')).toBe('KiraSession realm="kira-admin-bff"');
+    }
     expect(transport.http).not.toHaveBeenCalled();
     expect(transport.https).not.toHaveBeenCalled();
     input.stream.destroy();
+  });
+
+  it('ignores untrusted x-forwarded-host fallback and fails closed in production when KIRA_ADMIN_ORIGIN is empty', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('KIRA_ADMIN_ORIGIN', '');
+    const input = request({
+      Origin: 'https://spoofed.example.test',
+      Host: 'localhost:3100',
+      'X-Forwarded-Host': 'spoofed.example.test',
+      'X-Forwarded-Proto': 'https',
+    });
+    const output = response();
+    const { default: handler } = await import('../pages/api/tutorial-media-upload');
+    await handler(input.stream, output.stream);
+    expect(output.stream.statusCode).toBe(403);
+    expect(output.headers.get('cache-control')).toBe('no-store, no-transform');
+    expect(transport.http).not.toHaveBeenCalled();
+    input.stream.destroy();
+  });
+
+  it('uses request.headers.host only in non-production when KIRA_ADMIN_ORIGIN is empty, ignoring x-forwarded-host', async () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('KIRA_ADMIN_ORIGIN', '');
+    const spoofed = request({
+      Origin: 'https://spoofed.example.test',
+      Host: 'localhost:3100',
+      'X-Forwarded-Host': 'spoofed.example.test',
+      'X-Forwarded-Proto': 'https',
+    });
+    const spoofedOutput = response();
+    const { default: handler } = await import('../pages/api/tutorial-media-upload');
+    await handler(spoofed.stream, spoofedOutput.stream);
+    expect(spoofedOutput.stream.statusCode).toBe(403);
+    expect(transport.http).not.toHaveBeenCalled();
+    spoofed.stream.destroy();
+
+    const local = request({
+      Origin: 'http://localhost:3100',
+      Host: 'localhost:3100',
+      'X-Forwarded-Host': 'spoofed.example.test',
+    });
+    const localOutput = response();
+    const upstreamRequest = Object.assign(new PassThrough(), { setTimeout: vi.fn() });
+    const upstreamResponse = Object.assign(new PassThrough(), { statusCode: 201, headers: { 'content-type': 'application/json' } });
+    transport.http.mockReturnValue(upstreamRequest);
+    const work = handler(local.stream, localOutput.stream);
+    local.stream.end('data');
+    transport.http.mock.calls[0][2](upstreamResponse);
+    upstreamResponse.end('{"id":"local-dev"}');
+    await work;
+    expect(localOutput.stream.statusCode).toBe(201);
+  });
+
+  it('destroys the upstream request and resolves cleanly on request stream error or premature close', async () => {
+    const errorInput = request();
+    const errorOutput = response();
+    const errorUpstream = Object.assign(new PassThrough(), { setTimeout: vi.fn() });
+    const destroySpy = vi.spyOn(errorUpstream, 'destroy');
+    transport.http.mockReturnValueOnce(errorUpstream);
+    const { default: handler } = await import('../pages/api/tutorial-media-upload');
+    const errorWork = handler(errorInput.stream, errorOutput.stream);
+    errorInput.stream.emit('error', new Error('client disconnect'));
+    await errorWork;
+    expect(destroySpy).toHaveBeenCalled();
+    expect(errorOutput.stream.statusCode).toBe(400);
+
+    const closeInput = request();
+    Object.defineProperty(closeInput.stream, 'complete', { value: false });
+    const closeOutput = response();
+    const closeUpstream = Object.assign(new PassThrough(), { setTimeout: vi.fn() });
+    const closeDestroySpy = vi.spyOn(closeUpstream, 'destroy');
+    transport.http.mockReturnValueOnce(closeUpstream);
+    const closeWork = handler(closeInput.stream, closeOutput.stream);
+    closeInput.stream.emit('close');
+    await closeWork;
+    expect(closeDestroySpy).toHaveBeenCalled();
   });
 });

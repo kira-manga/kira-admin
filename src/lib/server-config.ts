@@ -11,4 +11,8 @@ if (adminTrustedIngress && configuredBackendUrl !== 'http://backend:8080') {
 }
 
 export const backendUrl = configuredBackendUrl.replace(/\/$/, '');
-export const adminOrigin = process.env.KIRA_ADMIN_ORIGIN?.replace(/\/$/, '') ?? '';
+export const adminOrigin = process.env.KIRA_ADMIN_ORIGIN?.trim().replace(/\/$/, '') ?? '';
+
+if (adminTrustedIngress && !adminOrigin) {
+  throw new Error('Trusted admin ingress requires KIRA_ADMIN_ORIGIN to be configured.');
+}

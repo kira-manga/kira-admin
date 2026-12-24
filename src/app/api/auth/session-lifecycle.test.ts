@@ -153,6 +153,45 @@ describe('real mounted auth handlers under reordered responses', () => {
     expect(rejected.headers.get('set-cookie')).not.toContain(second.generation);
   });
 
+  it('retires captured cookies for the checked generation when auth/me returns a non-ADMIN role', async () => {
+    const first = createSessionFixture('first-jwt');
+    const firstProof = issueAdminProof(first, proofToken, 'source-admin-mutation', new Date(Date.now() + 300_000).toISOString(), null);
+    const second = createSessionFixture('second-jwt');
+    const headers = signedRequestHeaders(first, [firstProof]);
+    headers.set('cookie', `${headers.get('cookie')}; ${second.name}=${second.value}`);
+    fetchMock.mockResolvedValueOnce(Response.json({
+      id: grantId, email: 'demoted@example.test', role: 'USER', createdAt: '2026-09-20T00:00:00Z',
+    }));
+    const { GET } = await import('./session/route');
+    const response = await GET(new Request(origin + '/api/auth/session', { headers }));
+    expect(response.status).toBe(403);
+    expect(response.headers.get('cache-control')).toBe('no-store, no-transform');
+    const setCookies = response.headers.getSetCookie();
+    expect(setCookies.some((cookie) => cookie.includes(first.generation) && cookie.includes('Max-Age=0'))).toBe(true);
+    expect(setCookies.some((cookie) => cookie.includes(firstProof.proofId) && cookie.includes('Max-Age=0'))).toBe(true);
+    expect(setCookies.some((cookie) => cookie.includes(second.generation))).toBe(false);
+  });
+
+  it.each([
+    { status: 429, retryAfter: '60', expected: '60' },
+    { status: 503, retryAfter: '120', expected: '120' },
+    { status: 429, retryAfter: '1234567', expected: null },
+    { status: 429, retryAfter: 'Wed, 21 Oct 2026 07:28:00 GMT', expected: null },
+    { status: 503, retryAfter: '-5', expected: null },
+    { status: 401, retryAfter: '30', expected: null },
+    { status: 500, retryAfter: '30', expected: null },
+  ])('handles Retry-After on login HTTP $status ($retryAfter -> $expected)', async ({ status, retryAfter, expected }) => {
+    fetchMock.mockResolvedValueOnce(Response.json({ detail: 'Upstream refused.' }, {
+      status,
+      headers: { 'Retry-After': retryAfter },
+    }));
+    const { POST } = await import('./login/route');
+    const response = await POST(new CookieJar().request('/api/auth/login', null));
+    expect(response.status).toBe(status);
+    expect(response.headers.get('retry-after')).toBe(expected);
+    expect(response.headers.get('cache-control')).toBe('no-store, no-transform');
+  });
+
   it('keeps a delayed old-session issuance unselected and unusable under the new G', async () => {
     const jar = new CookieJar();
     const first = await login(jar);

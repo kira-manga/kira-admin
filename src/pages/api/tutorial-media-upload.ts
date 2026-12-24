@@ -10,7 +10,7 @@ import { readAdminSession, SessionBoundaryError } from '@/lib/server-session';
 import { sessionGenerationHeader } from '@/lib/session-contract';
 
 const maxRequestBytes = 5 * 1024 * 1024;
-const upstreamTimeoutMs = 65_000;
+const upstreamTimeoutMs = 55_000;
 
 export const config = {
   api: {
@@ -19,18 +19,20 @@ export const config = {
 };
 
 export default function handler(request: NextApiRequest, response: NextApiResponse) {
+  response.setHeader('Cache-Control', 'no-store, no-transform');
+
   if (request.method !== 'POST') {
     response.setHeader('Allow', 'POST');
     response.status(405).json({ detail: 'Method not allowed.' });
     return;
   }
 
-  const host = request.headers['x-forwarded-host'] ?? request.headers.host;
-  const protocol = request.headers['x-forwarded-proto'] ?? (request.socket instanceof TLSSocket ? 'https' : 'http');
-  const expectedOrigin = adminOrigin || (host ? `${protocol}://${host}` : '');
+  const host = request.headers.host;
+  const protocol = request.socket instanceof TLSSocket ? 'https' : 'http';
+  const expectedOrigin = adminOrigin || (process.env.NODE_ENV !== 'production' && host ? `${protocol}://${host}` : '');
   const origin = request.headers.origin;
   if (
-    !origin || origin !== expectedOrigin ||
+    !origin || !expectedOrigin || origin !== expectedOrigin ||
     request.headers['sec-fetch-site'] === 'cross-site'
   ) {
     response.status(403).json({ detail: 'Invalid cross-site request token.' });
@@ -48,7 +50,11 @@ export default function handler(request: NextApiRequest, response: NextApiRespon
     }
     session = readAdminSession(headers);
   } catch (error) {
-    response.status(error instanceof SessionBoundaryError ? error.status : 503).json({
+    const status = error instanceof SessionBoundaryError ? error.status : 503;
+    if (status === 401) {
+      response.setHeader('WWW-Authenticate', 'KiraSession realm="kira-admin-bff"');
+    }
+    response.status(status).json({
       detail: error instanceof SessionBoundaryError ? error.message : 'Admin authentication is temporarily unavailable.',
     });
     return;
@@ -80,13 +86,25 @@ export default function handler(request: NextApiRequest, response: NextApiRespon
     const transport = upstreamUrl.protocol === 'https:' ? httpsRequest : httpRequest;
     let timedOut = false;
     let finished = false;
+    let requestEnded = false;
     const finish = () => {
       if (finished) return;
       finished = true;
       resolve();
     };
+    const failResponse = (status: number, detail: string) => {
+      if (finished) return;
+      if (response.headersSent || response.writableEnded) {
+        response.destroy();
+        finish();
+        return;
+      }
+      response.status(status).json({ detail });
+      finish();
+    };
     response.once('finish', finish);
     response.once('close', finish);
+    response.once('error', finish);
 
     const upstreamRequest = transport(upstreamUrl, {
       method: 'POST',
@@ -102,7 +120,10 @@ export default function handler(request: NextApiRequest, response: NextApiRespon
         const value = upstreamResponse.headers[header];
         if (value !== undefined) response.setHeader(header, value);
       }
-      upstreamResponse.on('error', () => response.destroy());
+      upstreamResponse.on('error', () => {
+        response.destroy();
+        finish();
+      });
       upstreamResponse.pipe(response);
     });
 
@@ -111,15 +132,28 @@ export default function handler(request: NextApiRequest, response: NextApiRespon
       upstreamRequest.destroy(new Error('Production API upload timed out.'));
     });
     upstreamRequest.on('error', () => {
-      if (response.headersSent) {
-        response.destroy();
-        return;
-      }
-      response.status(timedOut ? 504 : 502).json({
-        detail: timedOut ? 'The production API timed out while processing the upload.' : 'The production API could not be reached.',
-      });
+      failResponse(
+        timedOut ? 504 : 502,
+        timedOut ? 'The production API timed out while processing the upload.' : 'The production API could not be reached.',
+      );
     });
-    request.on('aborted', () => upstreamRequest.destroy());
+    request.on('end', () => {
+      requestEnded = true;
+    });
+    request.on('aborted', () => {
+      upstreamRequest.destroy();
+      finish();
+    });
+    request.on('error', () => {
+      upstreamRequest.destroy();
+      failResponse(400, 'The upload stream was interrupted.');
+    });
+    request.on('close', () => {
+      if (!request.complete && !requestEnded) {
+        upstreamRequest.destroy();
+        finish();
+      }
+    });
     request.pipe(upstreamRequest);
   });
 }

@@ -84,4 +84,15 @@ describe('server-only trusted ingress configuration', () => {
       message: 'Trusted admin ingress requires KIRA_BACKEND_URL=http://backend:8080.',
     });
   });
+
+  it.each([undefined, '', '   ', '/'])('rejects trusted ingress when KIRA_ADMIN_ORIGIN is missing or empty (%j)', async (origin) => {
+    vi.stubEnv('KIRA_ADMIN_TRUSTED_INGRESS', 'true');
+    vi.stubEnv('KIRA_BACKEND_URL', 'http://backend:8080');
+    vi.stubEnv('KIRA_ADMIN_ORIGIN', origin);
+
+    await expect(import('./server-config')).rejects.toMatchObject({
+      name: 'Error',
+      message: 'Trusted admin ingress requires KIRA_ADMIN_ORIGIN to be configured.',
+    });
+  });
 });

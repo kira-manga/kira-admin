@@ -87,7 +87,7 @@ def scan_report():
 
 def runtime_report():
     return {'node': '24.21.0', 'openssl': '3.5.8', 'uid': 1000, 'euid': 1000,
-            'apk': [['libcrypto3', '3.5.9-r0'], ['libssl3', '3.5.9-r0'], ['zlib', '1.3.2-r1']], 'tool_paths_present': []}
+            'apk': [['libcrypto3', '3.5.10-r0'], ['libssl3', '3.5.10-r0'], ['zlib', '1.4-r0']], 'tool_paths_present': []}
 
 
 def inspected(image):

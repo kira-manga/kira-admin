@@ -51,10 +51,15 @@ export async function POST(request: Request) {
     });
     if (upstream.redirected || upstream.status >= 300 && upstream.status < 400) throw new Error('Unexpected authentication redirect.');
     const payload = await read(upstream, 32_768);
-    if (!upstream.ok) return NextResponse.json({ detail: 'Sign in failed.' }, {
-      status: upstream.status >= 400 && upstream.status <= 599 ? upstream.status : 502,
-      headers: { 'Cache-Control': 'no-store, no-transform' },
-    });
+    if (!upstream.ok) {
+      const status = upstream.status >= 400 && upstream.status <= 599 ? upstream.status : 502;
+      const headers: Record<string, string> = { 'Cache-Control': 'no-store, no-transform' };
+      const retryAfter = upstream.headers.get('retry-after');
+      if ((status === 429 || status === 503) && retryAfter !== null && /^[0-9]{1,6}$/.test(retryAfter)) {
+        headers['Retry-After'] = retryAfter;
+      }
+      return NextResponse.json({ detail: 'Sign in failed.' }, { status, headers });
+    }
     if (upstream.status !== 200) throw new Error('Invalid authentication status.');
     const login = JSON.parse(payload) as { accessToken?: unknown; expiresInSeconds?: unknown; role?: unknown } | null;
     if (!login || typeof login !== 'object') throw new Error('Invalid authentication response.');

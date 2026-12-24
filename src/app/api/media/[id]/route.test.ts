@@ -82,7 +82,7 @@ describe('real media GET cache-policy passthrough', () => {
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(fetchMock).toHaveBeenCalledWith('http://backend:8080/api/v1/tutorial-media/' + mediaId, {
       headers: { Authorization: 'Bearer ' + sessionToken },
-      cache: 'no-store', redirect: 'manual',
+      cache: 'no-store', redirect: 'manual', signal: expect.any(AbortSignal),
     });
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toBe(policy);
@@ -94,5 +94,28 @@ describe('real media GET cache-policy passthrough', () => {
     const body = new Uint8Array(await response.arrayBuffer());
     expect(body).toEqual(mediaBytes);
     expect(new TextDecoder().decode(body)).not.toContain(sessionToken);
+  });
+
+  it.each([
+    { label: 'timeout', error: new DOMException('Media deadline exceeded.', 'TimeoutError'), status: 504 },
+    { label: 'network failure', error: new TypeError('connect ECONNREFUSED 10.0.0.2:8080'), status: 502 },
+  ])('returns sanitized $status JSON with Cache-Control: no-store on upstream $label', async ({ error, status }) => {
+    fetchMock.mockRejectedValueOnce(error);
+    const controller = new AbortController();
+    const { GET } = await import('./route');
+    const response = await GET(new Request(`https://admin.example.test/api/media/${mediaId}?sessionGeneration=${session.generation}`, {
+      headers: signedRequestHeaders(session),
+      signal: controller.signal,
+    }), { params: Promise.resolve({ id: mediaId }) });
+
+    expect(response.status).toBe(status);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    const payload = await response.json() as { detail: string };
+    expect(payload.detail).not.toContain('10.0.0.2');
+    expect(payload.detail).not.toContain('ECONNREFUSED');
+    const passedSignal = fetchMock.mock.calls[0][1]?.signal;
+    expect(passedSignal).toBeInstanceOf(AbortSignal);
+    controller.abort();
+    expect(passedSignal?.aborted).toBe(true);
   });
 });

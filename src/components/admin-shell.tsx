@@ -28,7 +28,7 @@ export function AdminShell({ session, view, onView, onLogout, children }: { sess
         <nav>
           <p>WORKSPACE</p>
           {navigation.map((item) => (
-            <button key={item.id} type="button" className={view === item.id ? 'active' : ''} onClick={() => { onView(item.id); setMobileOpen(false); }}>
+            <button key={item.id} type="button" className={view === item.id ? 'active' : ''} aria-current={view === item.id ? 'page' : undefined} onClick={() => { onView(item.id); setMobileOpen(false); }}>
               <span><Icon name={item.icon} /></span><div><strong>{item.label}</strong><small>{item.detail}</small></div>
             </button>
           ))}
@@ -37,7 +37,7 @@ export function AdminShell({ session, view, onView, onLogout, children }: { sess
         <div className="profile-card">
           <span>{session.email.slice(0, 1).toUpperCase()}</span>
           <div><strong>{session.email}</strong><small>Administrator</small></div>
-          <button type="button" onClick={onLogout} title="Sign out"><Icon name="logout" /></button>
+          <button type="button" onClick={onLogout} title="Sign out" aria-label="Sign out"><Icon name="logout" /></button>
         </div>
       </aside>
       {mobileOpen ? <button className="sidebar-scrim" type="button" onClick={() => setMobileOpen(false)} aria-label="Close navigation" /> : null}

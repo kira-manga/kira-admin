@@ -44,7 +44,11 @@ export async function GET(request: Request) {
       reader.releaseLock();
     }
     const me = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length))) as { id?: unknown; email?: unknown; role?: unknown; createdAt?: unknown };
-    if (me.role !== 'ADMIN') return NextResponse.json({ detail: 'Administrator access is required.' }, { status: 403, headers: { 'Cache-Control': 'no-store' } });
+    if (me.role !== 'ADMIN') {
+      const response = NextResponse.json({ detail: 'Administrator access is required.' }, { status: 403, headers: { 'Cache-Control': 'no-store, no-transform' } });
+      retireCapturedCookies(response, session.cookies, session.generation);
+      return response;
+    }
     if (typeof me.id !== 'string' || me.id.length > 36 || typeof me.email !== 'string' || me.email.length > 320
       || typeof me.createdAt !== 'string' || me.createdAt.length > 30 || session.expiresAt <= Date.now()) return sessionFailure(null);
     return NextResponse.json({ id: me.id, email: me.email, role: me.role, createdAt: me.createdAt,

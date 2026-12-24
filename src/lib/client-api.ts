@@ -2,7 +2,8 @@ import { isCsrfToken, isFutureExpiry, isSessionAcknowledgement, isSessionSelecto
 import { isStepUpApproval, type StepUpApproval } from './step-up-contract';
 import type { AdminSession } from './types';
 
-type Problem = { detail?: string; title?: string; message?: string; fieldErrors?: Array<{ message?: string }> };
+type ProblemFinding = { code?: string; path?: string; message?: string };
+type Problem = { detail?: string; title?: string; message?: string; errors?: ProblemFinding[] };
 export type UploadProgress = { loaded: number; total: number; percent: number };
 const selectorStorageKey = 'kira-admin-session-generation';
 let selected: Partial<SessionAcknowledgement> | null | undefined;
@@ -91,10 +92,22 @@ export class ApiError extends Error {
   }
 }
 
+function formatProblemError(problem: Problem, status: number) {
+  if (problem.detail) return problem.detail;
+  const first = problem.errors?.[0];
+  if (first) {
+    const path = first.path?.trim();
+    const message = first.message?.trim();
+    if (path && message) return `${path}: ${message}`;
+    if (message) return message;
+  }
+  return problem.message ?? problem.title ?? `Request failed (${status})`;
+}
+
 async function readError(response: Response) {
   try {
     const problem = await response.json() as Problem;
-    return problem.detail ?? problem.fieldErrors?.[0]?.message ?? problem.message ?? problem.title ?? `Request failed (${response.status})`;
+    return formatProblemError(problem, response.status);
   } catch {
     return `Request failed (${response.status})`;
   }
@@ -103,7 +116,7 @@ async function readError(response: Response) {
 function readUploadError(request: XMLHttpRequest) {
   try {
     const problem = JSON.parse(request.responseText) as Problem;
-    return problem.detail ?? problem.fieldErrors?.[0]?.message ?? problem.message ?? problem.title ?? `Request failed (${request.status})`;
+    return formatProblemError(problem, request.status);
   } catch {
     return `Request failed (${request.status})`;
   }

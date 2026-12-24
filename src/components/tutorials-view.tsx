@@ -37,8 +37,27 @@ export function TutorialsView() {
   }, [load]);
   useEffect(() => {
     if (!selectedId) return;
-    apiFetch<TutorialRevision[]>(`tutorials/${selectedId}/revisions`).then(setRevisions).catch((caught: Error) => setError(caught.message));
+    const controller = new AbortController();
+    let active = true;
+    apiFetch<TutorialRevision[]>(`tutorials/${selectedId}/revisions`, { signal: controller.signal })
+      .then((data) => { if (active) setRevisions(data); })
+      .catch((caught: unknown) => {
+        if (!active || (caught instanceof DOMException && caught.name === 'AbortError')) return;
+        setError(caught instanceof Error ? caught.message : 'Could not load tutorial revisions.');
+      });
+    return () => { active = false; controller.abort(); };
   }, [selectedId]);
+  useEffect(() => {
+    if (!createOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) {
+        event.preventDefault();
+        setCreateOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [busy, createOpen]);
   const selected = tutorials.find((item) => item.id === selectedId) ?? null;
   const latestRevision = [...revisions].sort((a, b) => b.revision - a.revision)[0];
 
@@ -77,8 +96,10 @@ export function TutorialsView() {
 
   async function move(index: number, direction: -1 | 1) {
     const target = index + direction; if (target < 0 || target >= tutorials.length) return;
+    const previous = tutorials;
     const reordered = [...tutorials]; [reordered[index], reordered[target]] = [reordered[target], reordered[index]]; setTutorials(reordered);
-    try { await mutate(() => apiFetch('tutorials/reorder', { method: 'POST', body: JSON.stringify({ items: reordered.map((item, position) => ({ id: item.id, position, featuredPosition: item.featuredPosition })) }) }), 'Tutorial order updated.'); } catch { /* shown above */ }
+    try { await mutate(() => apiFetch('tutorials/reorder', { method: 'POST', body: JSON.stringify({ items: reordered.map((item, position) => ({ id: item.id, position, featuredPosition: item.featuredPosition })) }) }), 'Tutorial order updated.'); }
+    catch { setTutorials(previous); }
   }
 
   async function toggleFeatured() {
@@ -100,7 +121,7 @@ export function TutorialsView() {
         )) : <EmptyState icon="history" title="No revisions yet" copy="Open the editor to write the first bilingual version of this tutorial." />}</div></> : <EmptyState icon="tutorials" title="Choose a tutorial" copy="Select a guide to manage its content and publishing state." />}</div>
       </section> : <EmptyState icon="tutorials" title="Your tutorial library is ready" copy="Create the first guide identity, then write its bilingual revision." action={<Button tone="primary" icon="plus" onClick={() => setCreateOpen(true)}>Create tutorial</Button>} />}
 
-      {createOpen ? <div className="modal-layer"><button className="modal-scrim" onClick={() => setCreateOpen(false)} /><form className="modal-card compact" onSubmit={createTutorial}><div className="modal-heading"><div><span>NEW TUTORIAL</span><h3>Create a guide identity</h3></div><button type="button" onClick={() => setCreateOpen(false)}><Icon name="close" /></button></div><Field label="Stable slug" hint="Maximum 96 characters. This becomes /tutorials/your-slug and cannot be renamed later."><Input name="slug" placeholder="organize-your-library" pattern="[a-z0-9-]+" maxLength={96} required autoFocus /></Field><label className="check-row"><input type="checkbox" name="featured" /><span><strong>Feature on the homepage</strong><small>Add this guide to the home tutorial browser.</small></span></label><div className="modal-actions"><Button type="button" onClick={() => setCreateOpen(false)}>Cancel</Button><Button tone="primary" icon="plus" type="submit" disabled={busy}>Create tutorial</Button></div></form></div> : null}
+      {createOpen ? <div className="modal-layer" role="dialog" aria-modal="true" aria-label="Create a tutorial"><button className="modal-scrim" type="button" onClick={() => setCreateOpen(false)} disabled={busy} aria-label="Close dialog" /><form className="modal-card compact" onSubmit={createTutorial}><div className="modal-heading"><div><span>NEW TUTORIAL</span><h3>Create a guide identity</h3></div><button type="button" onClick={() => setCreateOpen(false)} disabled={busy} aria-label="Close dialog"><Icon name="close" /></button></div><Field label="Stable slug" hint="Maximum 96 characters. This becomes /tutorials/your-slug and cannot be renamed later."><Input name="slug" placeholder="organize-your-library" pattern="[a-z0-9-]+" maxLength={96} required autoFocus /></Field><label className="check-row"><input type="checkbox" name="featured" /><span><strong>Feature on the homepage</strong><small>Add this guide to the home tutorial browser.</small></span></label><div className="modal-actions"><Button type="button" onClick={() => setCreateOpen(false)} disabled={busy}>Cancel</Button><Button tone="primary" icon="plus" type="submit" disabled={busy}>Create tutorial</Button></div></form></div> : null}
       {editorOpen && selected ? <TutorialEditor slug={selected.slug} base={latestRevision} categories={categories} media={media} busy={busy} onClose={() => setEditorOpen(false)} onSave={saveRevision} /> : null}
     </div>
   );

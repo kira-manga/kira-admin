@@ -13,7 +13,7 @@ import { Button, EmptyState, Field, Input, Spinner, StatusBadge, Textarea, forma
 
 type PendingApply = PreparedChangesetApply & { ticket: ActionTicket };
 
-export function ChangesetsView() {
+export function ChangesetsView({ onSessionExpired }: { onSessionExpired?: () => void } = {}) {
   const [items, setItems] = useState<SourceChangeset[] | null>(null);
   const [sources, setSources] = useState<SourceHead[]>([]);
   const [open, setOpen] = useState<ChangesetEditorSnapshot | null>(null);
@@ -210,7 +210,7 @@ export function ChangesetsView() {
             </div></> : <EmptyState icon="changesets" title="Choose or create a changeset" copy="Group catalog changes here when they must become visible together." action={<Button icon="plus" onClick={create} disabled={locked}>New changeset</Button>} />}
         </div>
       </section>
-      {pendingApply ? <StepUpDialog action="this atomic catalog changeset" onCancel={cancelApply} onApproved={apply} /> : null}
+      {pendingApply ? <StepUpDialog action="this atomic catalog changeset" onCancel={cancelApply} onApproved={apply} onSessionExpired={onSessionExpired} /> : null}
     </div>
   );
 }

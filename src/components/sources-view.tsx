@@ -24,7 +24,7 @@ type HistoryWindow = { request: HistoryRequest } & (
 );
 type RevisionTarget = { request: HistoryRequest; revisionNumber: number };
 
-export function SourcesView() {
+export function SourcesView({ onSessionExpired }: { onSessionExpired?: () => void } = {}) {
   const [sources, setSources] = useState<SourceHead[] | null>(null);
   const [capabilities, setCapabilities] = useState<SourceCapabilities | null>(null);
   const [selectedApi, setSelectedApi] = useState('');
@@ -429,8 +429,8 @@ export function SourcesView() {
           </main>
         </div>
       </section></div> : null}
-      {pendingPublish ? <StepUpDialog action={`publishing ${pendingPublish.api}`} onCancel={cancelPublish} onApproved={publishDraft} /> : null}
-      {pendingMode ? <StepUpDialog action={`setting ${pendingMode.target.api} to ${modeLabel(pendingMode.mode).toLowerCase()}`} onCancel={cancelMode} onApproved={applyOperationalMode} /> : null}
+      {pendingPublish ? <StepUpDialog action={`publishing ${pendingPublish.api}`} onCancel={cancelPublish} onApproved={publishDraft} onSessionExpired={onSessionExpired} /> : null}
+      {pendingMode ? <StepUpDialog action={`setting ${pendingMode.target.api} to ${modeLabel(pendingMode.mode).toLowerCase()}`} onCancel={cancelMode} onApproved={applyOperationalMode} onSessionExpired={onSessionExpired} /> : null}
     </div>
   );
 }

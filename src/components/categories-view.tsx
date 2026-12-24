@@ -14,6 +14,7 @@ export function CategoriesView() {
   const [revisions, setRevisions] = useState<CategoryRevision[]>([]);
   const [createOpen, setCreateOpen] = useState(false);
   const [revisionOpen, setRevisionOpen] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -23,7 +24,8 @@ export function CategoriesView() {
       const result = await apiFetch<AdminCategory[]>('tutorial-categories');
       setCategories(result.sort((a, b) => a.position - b.position));
       setSelectedId((current) => current ?? result[0]?.id ?? null);
-    } catch (caught) { setError((caught as Error).message); }
+    } catch (caught) { setError(caught instanceof Error ? caught.message : 'Could not load categories.'); }
+    finally { setLoading(false); }
   }, []);
 
   useEffect(() => {
@@ -33,8 +35,28 @@ export function CategoriesView() {
   }, [load]);
   useEffect(() => {
     if (!selectedId) return;
-    apiFetch<CategoryRevision[]>(`tutorial-categories/${selectedId}/revisions`).then(setRevisions).catch((caught: Error) => setError(caught.message));
+    const controller = new AbortController();
+    let active = true;
+    apiFetch<CategoryRevision[]>(`tutorial-categories/${selectedId}/revisions`, { signal: controller.signal })
+      .then((data) => { if (active) setRevisions(data); })
+      .catch((caught: unknown) => {
+        if (!active || (caught instanceof DOMException && caught.name === 'AbortError')) return;
+        setError(caught instanceof Error ? caught.message : 'Could not load category revisions.');
+      });
+    return () => { active = false; controller.abort(); };
   }, [selectedId]);
+  useEffect(() => {
+    if (!createOpen && !revisionOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) {
+        event.preventDefault();
+        setCreateOpen(false);
+        setRevisionOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [busy, createOpen, revisionOpen]);
 
   const selected = categories.find((item) => item.id === selectedId) ?? null;
   const revisionDefaults = categoryRevisionDefaults(revisions);
@@ -46,34 +68,46 @@ export function CategoriesView() {
       await load();
       if (selectedId) setRevisions(await apiFetch<CategoryRevision[]>(`tutorial-categories/${selectedId}/revisions`));
       setMessage(success);
-    } catch (caught) { setError((caught as Error).message); } finally { setBusy(false); }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Action failed.');
+      throw caught;
+    } finally { setBusy(false); }
   }
 
   async function createCategory(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    await mutate(() => apiFetch('tutorial-categories', { method: 'POST', body: JSON.stringify({ slug: data.get('slug'), position: categories.length }) }), 'Category created. Add its first revision to publish it.');
-    setCreateOpen(false);
+    try {
+      await mutate(() => apiFetch('tutorial-categories', { method: 'POST', body: JSON.stringify({ slug: data.get('slug'), position: categories.length }) }), 'Category created. Add its first revision to publish it.');
+      setCreateOpen(false);
+    } catch { /* mutation already surfaces the API error; keep modal open */ }
   }
 
   async function createRevision(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selected) return;
     const data = new FormData(event.currentTarget);
-    await mutate(() => apiFetch(`tutorial-categories/${selected.id}/revisions`, {
-      method: 'POST',
-      body: JSON.stringify({ label: { en: data.get('labelEn'), ar: data.get('labelAr') }, iconCode: data.get('iconCode') }),
-    }), 'Category revision saved.');
-    setRevisionOpen(false);
+    try {
+      await mutate(() => apiFetch(`tutorial-categories/${selected.id}/revisions`, {
+        method: 'POST',
+        body: JSON.stringify({ label: { en: data.get('labelEn'), ar: data.get('labelAr') }, iconCode: data.get('iconCode') }),
+      }), 'Category revision saved.');
+      setRevisionOpen(false);
+    } catch { /* mutation already surfaces the API error; keep modal open */ }
   }
 
   async function move(index: number, direction: -1 | 1) {
     const target = index + direction;
     if (target < 0 || target >= categories.length) return;
+    const previous = categories;
     const reordered = [...categories];
     [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
     setCategories(reordered);
-    await mutate(() => apiFetch('tutorial-categories/reorder', { method: 'POST', body: JSON.stringify({ items: reordered.map((item, position) => ({ id: item.id, position })) }) }), 'Category order updated.');
+    try {
+      await mutate(() => apiFetch('tutorial-categories/reorder', { method: 'POST', body: JSON.stringify({ items: reordered.map((item, position) => ({ id: item.id, position })) }) }), 'Category order updated.');
+    } catch {
+      setCategories(previous);
+    }
   }
 
   return (
@@ -81,7 +115,7 @@ export function CategoriesView() {
       <section className="view-heading"><div><span className="eyebrow"><Icon name="categories" /> LIBRARY STRUCTURE</span><h2>Organize the learning path.</h2><p>Categories group guides on the public site. Every label revision remains available for safe rollback.</p></div><Button tone="primary" icon="plus" onClick={() => setCreateOpen(true)}>New category</Button></section>
       {message ? <div className="notice notice-success"><Icon name="check" />{message}</div> : null}
       {error ? <div className="notice notice-error">{error}</div> : null}
-      {!categories.length && !error ? <Spinner label="Loading categories" /> : (
+      {loading ? <Spinner label="Loading categories" /> : categories.length ? (
         <section className="manager-grid">
           <div className="manager-list panel">
             <div className="panel-heading"><div><span>{categories.length} TOTAL</span><h3>Categories</h3></div></div>
@@ -101,23 +135,23 @@ export function CategoriesView() {
           <div className="manager-detail panel">
             {selected ? <>
               <div className="detail-hero"><div><span>CATEGORY</span><h3>{selected.slug}</h3><p>Created {formatDate(selected.createdAt)}</p></div><StatusBadge status={selected.status} /></div>
-              <div className="detail-actions"><Button tone="primary" icon="edit" onClick={() => setRevisionOpen(true)}>New revision</Button>{selected.status === 'ARCHIVED' ? <Button icon="restore" disabled={busy} onClick={() => void mutate(() => apiFetch(`tutorial-categories/${selected.id}/restore`, { method: 'POST' }), 'Category restored.')}>Restore</Button> : <Button tone="quiet" icon="archive" disabled={busy} onClick={() => void mutate(() => apiFetch(`tutorial-categories/${selected.id}/archive`, { method: 'POST' }), 'Category archived.')}>Archive</Button>}</div>
+              <div className="detail-actions"><Button tone="primary" icon="edit" onClick={() => setRevisionOpen(true)}>New revision</Button>{selected.status === 'ARCHIVED' ? <Button icon="restore" disabled={busy} onClick={() => void mutate(() => apiFetch(`tutorial-categories/${selected.id}/restore`, { method: 'POST' }), 'Category restored.').catch(() => undefined)}>Restore</Button> : <Button tone="quiet" icon="archive" disabled={busy} onClick={() => void mutate(() => apiFetch(`tutorial-categories/${selected.id}/archive`, { method: 'POST' }), 'Category archived.').catch(() => undefined)}>Archive</Button>}</div>
               <div className="revision-heading"><div><span>REVISION HISTORY</span><h4>{revisions.length} saved versions</h4></div></div>
               <div className="revision-list">
                 {revisions.length ? [...revisions].sort((a, b) => b.revision - a.revision).map((revision) => (
                   <article key={revision.id} className={selected.publishedRevision === revision.revision ? 'current' : ''}>
                     <span className="revision-number">v{revision.revision}</span><div><strong>{revision.label.en}</strong><small dir="rtl">{revision.label.ar}</small><p>{revision.iconCode} · {formatDate(revision.createdAt)}</p></div>
-                    <div className="revision-actions">{selected.publishedRevision === revision.revision ? <span className="current-label"><Icon name="check" /> Live</span> : <><Button tone="primary" disabled={busy} onClick={() => void mutate(() => apiFetch(`tutorial-categories/${selected.id}/revisions/${revision.revision}/publish`, { method: 'POST' }), `Revision ${revision.revision} published.`)}>Publish</Button>{selected.publishedRevision ? <Button tone="quiet" disabled={busy} onClick={() => void mutate(() => apiFetch(`tutorial-categories/${selected.id}/revisions/${revision.revision}/rollback`, { method: 'POST' }), `Rolled back to revision ${revision.revision}.`)}>Rollback</Button> : null}</>}</div>
+                    <div className="revision-actions">{selected.publishedRevision === revision.revision ? <span className="current-label"><Icon name="check" /> Live</span> : <><Button tone="primary" disabled={busy} onClick={() => void mutate(() => apiFetch(`tutorial-categories/${selected.id}/revisions/${revision.revision}/publish`, { method: 'POST' }), `Revision ${revision.revision} published.`).catch(() => undefined)}>Publish</Button>{selected.publishedRevision ? <Button tone="quiet" disabled={busy} onClick={() => void mutate(() => apiFetch(`tutorial-categories/${selected.id}/revisions/${revision.revision}/rollback`, { method: 'POST' }), `Rolled back to revision ${revision.revision}.`).catch(() => undefined)}>Rollback</Button> : null}</>}</div>
                   </article>
                 )) : <EmptyState icon="history" title="No revisions yet" copy="Create a bilingual label revision before publishing this category." />}
               </div>
             </> : <EmptyState icon="categories" title="Choose a category" copy="Select a category to manage revisions and publication." />}
           </div>
         </section>
-      )}
+      ) : <EmptyState icon="categories" title="No categories yet" copy="Create your first category to organize guides on the public site." action={<Button tone="primary" icon="plus" onClick={() => setCreateOpen(true)}>Create category</Button>} />}
 
-      {createOpen ? <div className="modal-layer"><button className="modal-scrim" onClick={() => setCreateOpen(false)} /><form className="modal-card compact" onSubmit={createCategory}><div className="modal-heading"><div><span>NEW CATEGORY</span><h3>Create a category</h3></div><button type="button" onClick={() => setCreateOpen(false)}><Icon name="close" /></button></div><Field label="Stable slug" hint="Lowercase letters, numbers, and hyphens. Maximum 64 characters. This cannot be renamed later."><Input name="slug" placeholder="reading-basics" pattern="[a-z0-9-]+" maxLength={64} required autoFocus /></Field><div className="modal-actions"><Button type="button" onClick={() => setCreateOpen(false)}>Cancel</Button><Button tone="primary" icon="plus" type="submit" disabled={busy}>Create category</Button></div></form></div> : null}
-      {revisionOpen && selected ? <div className="modal-layer"><button className="modal-scrim" onClick={() => setRevisionOpen(false)} /><form className="modal-card" onSubmit={createRevision}><div className="modal-heading"><div><span>NEW REVISION · {selected.slug}</span><h3>Bilingual category label</h3></div><button type="button" onClick={() => setRevisionOpen(false)}><Icon name="close" /></button></div><div className="form-grid"><Field label="English label"><Input name="labelEn" defaultValue={revisionDefaults.labelEn} placeholder="Getting started" required /></Field><Field label="Arabic label"><Input name="labelAr" defaultValue={revisionDefaults.labelAr} placeholder="البدء" dir="rtl" required /></Field><Field label="Icon code" wide hint="Supported public icons: book, search, download, settings"><select className="input" name="iconCode" defaultValue={revisionDefaults.iconCode}><option value="book">Book</option><option value="search">Search</option><option value="download">Download</option><option value="settings">Settings</option></select></Field></div><div className="modal-actions"><Button type="button" onClick={() => setRevisionOpen(false)}>Cancel</Button><Button tone="primary" icon="check" type="submit" disabled={busy}>Save revision</Button></div></form></div> : null}
+      {createOpen ? <div className="modal-layer" role="dialog" aria-modal="true" aria-label="Create a category"><button className="modal-scrim" type="button" onClick={() => setCreateOpen(false)} disabled={busy} aria-label="Close dialog" /><form className="modal-card compact" onSubmit={createCategory}><div className="modal-heading"><div><span>NEW CATEGORY</span><h3>Create a category</h3></div><button type="button" onClick={() => setCreateOpen(false)} disabled={busy} aria-label="Close dialog"><Icon name="close" /></button></div><Field label="Stable slug" hint="Lowercase letters, numbers, and hyphens. Maximum 64 characters. This cannot be renamed later."><Input name="slug" placeholder="reading-basics" pattern="[a-z0-9-]+" maxLength={64} required autoFocus /></Field><div className="modal-actions"><Button type="button" onClick={() => setCreateOpen(false)} disabled={busy}>Cancel</Button><Button tone="primary" icon="plus" type="submit" disabled={busy}>Create category</Button></div></form></div> : null}
+      {revisionOpen && selected ? <div className="modal-layer" role="dialog" aria-modal="true" aria-label={`New revision for ${selected.slug}`}><button className="modal-scrim" type="button" onClick={() => setRevisionOpen(false)} disabled={busy} aria-label="Close dialog" /><form className="modal-card" onSubmit={createRevision}><div className="modal-heading"><div><span>NEW REVISION · {selected.slug}</span><h3>Bilingual category label</h3></div><button type="button" onClick={() => setRevisionOpen(false)} disabled={busy} aria-label="Close dialog"><Icon name="close" /></button></div><div className="form-grid"><Field label="English label"><Input name="labelEn" defaultValue={revisionDefaults.labelEn} placeholder="Getting started" required /></Field><Field label="Arabic label"><Input name="labelAr" defaultValue={revisionDefaults.labelAr} placeholder="البدء" dir="rtl" required /></Field><Field label="Icon code" wide hint="Supported public icons: book, search, download, settings"><select className="input" name="iconCode" defaultValue={revisionDefaults.iconCode}><option value="book">Book</option><option value="search">Search</option><option value="download">Download</option><option value="settings">Settings</option></select></Field></div><div className="modal-actions"><Button type="button" onClick={() => setRevisionOpen(false)} disabled={busy}>Cancel</Button><Button tone="primary" icon="check" type="submit" disabled={busy}>Save revision</Button></div></form></div> : null}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useRef, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 
 import type { AdminCategory, LocalizedText, MediaSlot, TutorialMedia, TutorialRevision, TutorialStep } from '@/lib/types';
 import { Icon } from './icons';
@@ -29,8 +29,20 @@ function initialDraft(base: TutorialRevision | undefined, categories: AdminCateg
 export function TutorialEditor({ slug, base, categories, media, busy, onClose, onSave }: { slug: string; base?: TutorialRevision; categories: AdminCategory[]; media: TutorialMedia[]; busy: boolean; onClose: () => void; onSave: (draft: RevisionDraft, publish: boolean) => Promise<void> }) {
   const [draft, setDraft] = useState(() => initialDraft(base, categories, media));
   const [activeSection, setActiveSection] = useState<EditorSection>('essentials');
+  const [validationError, setValidationError] = useState('');
   const editorContentRef = useRef<HTMLElement>(null);
   const selectedCategory = categories.find((item) => item.id === draft.categoryId);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [busy, onClose]);
 
   function text(field: keyof Pick<RevisionDraft, 'title' | 'summary' | 'introduction' | 'duration' | 'level'>, language: keyof LocalizedText, value: string) {
     setDraft((current) => ({ ...current, [field]: { ...current[field], [language]: value } }));
@@ -56,20 +68,39 @@ export function TutorialEditor({ slug, base, categories, media, busy, onClose, o
 
     setActiveSection(section);
     const top = target.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
-    container.scrollTo({ top, behavior: 'smooth' });
+    container.scrollTo?.({ top, behavior: 'smooth' });
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
+    const partialTipIndex = draft.steps.findIndex((step) => {
+      const en = step.tip?.en.trim() ?? '';
+      const ar = step.tip?.ar.trim() ?? '';
+      return Boolean(en) !== Boolean(ar);
+    });
+    if (partialTipIndex !== -1) {
+      setValidationError(`Step ${partialTipIndex + 1} has a partial tip. Provide both English and Arabic tip text, or leave both empty.`);
+      scrollToSection('steps');
+      return;
+    }
+    setValidationError('');
     const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
     const publish = submitter?.value === 'publish';
-    const normalized = { ...draft, steps: draft.steps.map((step) => ({ ...step, tip: step.tip?.en.trim() || step.tip?.ar.trim() ? step.tip : null })) };
+    const normalized = {
+      ...draft,
+      steps: draft.steps.map((step) => {
+        const en = step.tip?.en.trim() ?? '';
+        const ar = step.tip?.ar.trim() ?? '';
+        return { ...step, tip: en && ar ? { en, ar } : null };
+      }),
+    };
     await onSave(normalized, publish);
   }
 
   return (
-    <div className="editor-layer">
+    <div className="editor-layer" role="dialog" aria-modal="true" aria-label={`Tutorial revision editor for ${slug}`}>
       <form className="editor" onSubmit={submit}>
-        <header className="editor-header"><div><span>NEW REVISION {base ? `· BASED ON V${base.revision}` : ''}</span><h2>{slug}</h2></div><div><Button type="button" onClick={onClose}>Cancel</Button><Button type="submit" name="intent" value="draft" icon="check" disabled={busy}>{busy ? 'Saving…' : 'Save draft'}</Button><Button type="submit" name="intent" value="publish" tone="primary" icon="spark" disabled={busy}>{busy ? 'Publishing…' : 'Save & publish'}</Button><button className="editor-close" type="button" onClick={onClose} aria-label="Close editor"><Icon name="close" /></button></div></header>
+        <header className="editor-header"><div><span>NEW REVISION {base ? `· BASED ON V${base.revision}` : ''}</span><h2>{slug}</h2></div><div><Button type="button" onClick={onClose} disabled={busy}>Cancel</Button><Button type="submit" name="intent" value="draft" icon="check" disabled={busy}>{busy ? 'Saving…' : 'Save draft'}</Button><Button type="submit" name="intent" value="publish" tone="primary" icon="spark" disabled={busy}>{busy ? 'Publishing…' : 'Save & publish'}</Button><button className="editor-close" type="button" onClick={onClose} disabled={busy} aria-label="Close editor"><Icon name="close" /></button></div></header>
+        {validationError ? <div className="notice notice-error" role="alert">{validationError}</div> : null}
         <div className="editor-body">
           <aside className="editor-nav"><p>REVISION SECTIONS</p>{editorSections.map((section) => <button key={section.id} type="button" className={activeSection === section.id ? 'active' : ''} aria-controls={section.id} aria-current={activeSection === section.id ? 'step' : undefined} onClick={() => scrollToSection(section.id)}>{section.number} <span>{section.label}</span></button>)}<div><Icon name="history" /><p>Saving creates an immutable revision. Nothing changes publicly until you publish.</p></div></aside>
           <main className="editor-content" ref={editorContentRef}>
@@ -81,8 +112,8 @@ export function TutorialEditor({ slug, base, categories, media, busy, onClose, o
 
             <section className="editor-section" id="steps"><div className="section-number">04</div><div className="section-copy section-copy-row"><div><span>GUIDE STEPS</span><h3>Build the walkthrough</h3><p>Each guide needs at least one step and supports up to 24.</p></div><Button type="button" icon="plus" disabled={draft.steps.length >= 24} onClick={() => setDraft({ ...draft, steps: [...draft.steps, blankStep(draft.steps.length)] })}>Add step</Button></div><div className="step-editor-list">{draft.steps.map((step, index) => (
               <article className="step-editor" key={`${step.id}-${index}`}>
-                <header><span>{String(index + 1).padStart(2, '0')}</span><div><strong>{step.title.en || `Step ${index + 1}`}</strong><small>{step.id}</small></div><div><button type="button" onClick={() => moveStep(index, -1)} disabled={index === 0}><Icon name="chevronUp" /></button><button type="button" onClick={() => moveStep(index, 1)} disabled={index === draft.steps.length - 1}><Icon name="chevronDown" /></button><button type="button" className="danger-icon" onClick={() => setDraft({ ...draft, steps: draft.steps.filter((_, itemIndex) => itemIndex !== index) })} disabled={draft.steps.length === 1}><Icon name="trash" /></button></div></header>
-                <div className="form-grid"><Field label="Stable step id" wide hint="Used for page anchors; keep it short and URL-friendly."><Input value={step.id} pattern="[a-zA-Z0-9_-]+" onChange={(event) => updateStep(index, { id: event.target.value })} required /></Field><Field label="English title"><Input value={step.title.en} onChange={(event) => stepText(index, 'title', 'en', event.target.value)} required /></Field><Field label="Arabic title"><Input dir="rtl" value={step.title.ar} onChange={(event) => stepText(index, 'title', 'ar', event.target.value)} required /></Field><Field label="English instructions"><Textarea className="input textarea tall" value={step.body.en} onChange={(event) => stepText(index, 'body', 'en', event.target.value)} required /></Field><Field label="Arabic instructions"><Textarea className="input textarea tall" dir="rtl" value={step.body.ar} onChange={(event) => stepText(index, 'body', 'ar', event.target.value)} required /></Field><Field label="English tip (optional)"><Textarea value={step.tip?.en ?? ''} onChange={(event) => tipText(index, 'en', event.target.value)} /></Field><Field label="Arabic tip (optional)"><Textarea dir="rtl" value={step.tip?.ar ?? ''} onChange={(event) => tipText(index, 'ar', event.target.value)} /></Field></div>
+                <header><span>{String(index + 1).padStart(2, '0')}</span><div><strong>{step.title.en || `Step ${index + 1}`}</strong><small>{step.id}</small></div><div><button type="button" aria-label={`Move step ${index + 1} up`} onClick={() => moveStep(index, -1)} disabled={index === 0}><Icon name="chevronUp" /></button><button type="button" aria-label={`Move step ${index + 1} down`} onClick={() => moveStep(index, 1)} disabled={index === draft.steps.length - 1}><Icon name="chevronDown" /></button><button type="button" className="danger-icon" aria-label={`Remove step ${index + 1}`} onClick={() => setDraft({ ...draft, steps: draft.steps.filter((_, itemIndex) => itemIndex !== index) })} disabled={draft.steps.length === 1}><Icon name="trash" /></button></div></header>
+                <div className="form-grid"><Field label="Stable step id" wide hint="Lowercase letters, numbers, and hyphens (max 64 chars); used for page anchors."><Input value={step.id} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" maxLength={64} onChange={(event) => updateStep(index, { id: event.target.value })} required /></Field><Field label="English title"><Input value={step.title.en} onChange={(event) => stepText(index, 'title', 'en', event.target.value)} required /></Field><Field label="Arabic title"><Input dir="rtl" value={step.title.ar} onChange={(event) => stepText(index, 'title', 'ar', event.target.value)} required /></Field><Field label="English instructions"><Textarea className="input textarea tall" value={step.body.en} onChange={(event) => stepText(index, 'body', 'en', event.target.value)} required /></Field><Field label="Arabic instructions"><Textarea className="input textarea tall" dir="rtl" value={step.body.ar} onChange={(event) => stepText(index, 'body', 'ar', event.target.value)} required /></Field><Field label="English tip (optional)"><Textarea value={step.tip?.en ?? ''} required={Boolean(step.tip?.ar.trim())} onChange={(event) => tipText(index, 'en', event.target.value)} /></Field><Field label="Arabic tip (optional)"><Textarea dir="rtl" value={step.tip?.ar ?? ''} required={Boolean(step.tip?.en.trim())} onChange={(event) => tipText(index, 'ar', event.target.value)} /></Field></div>
                 <div className="step-media-toggle"><label><input type="checkbox" checked={Boolean(step.media)} onChange={(event) => updateStep(index, { media: event.target.checked ? blankSlot(media) : null })} /><span>Add a screenshot to this step</span></label></div>
                 {step.media ? <MediaSlotEditor compact value={step.media} media={media} onChange={(slot) => updateStep(index, { media: slot })} /> : null}
               </article>
