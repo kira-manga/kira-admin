@@ -101,6 +101,118 @@ describe('admin BFF route policy', () => {
     expect(adminRouteAllowed(['source-catalog-v2', 'cutover'], 'POST')).toBe(false);
   });
 
+  it('rejects dot-segments, traversal, percent-encoding, slashes, backslashes, empty segments, and control chars', () => {
+    const id = '12345678-1234-1234-8234-123456789abc';
+    const maliciousPaths: Array<[string[], string]> = [
+      [[], 'GET'],
+      [['tutorials', '..', 'sources', 'Azora', 'operational-mode'], 'PUT'],
+      [['tutorials', '.', 'revisions'], 'GET'],
+      [['tutorial-categories', '..', 'audit'], 'GET'],
+      [['sources', '..', 'source-catalog-v2', 'cutover'], 'POST'],
+      [['sources', '.', 'revisions'], 'GET'],
+      [['sources', 'Azora/disable', 'editor-draft'], 'PUT'],
+      [['sources', 'Azora\\disable', 'editor-draft'], 'PUT'],
+      [['sources', 'Azora%2f..%2fdisable', 'editor-draft'], 'PUT'],
+      [['sources', '%2e%2e', 'editor-draft', 'publish'], 'POST'],
+      [['sources', '', 'editor-draft'], 'PUT'],
+      [['sources', 'Azora\u0000', 'editor-draft'], 'PUT'],
+      [['sources', 'Azora\r\n', 'operational-mode'], 'PUT'],
+      [['sources', 'Azora\u007f', 'revisions'], 'GET'],
+      [['source-changesets', '..', 'sources', 'import-bundled'], 'POST'],
+      [['source-changesets', id + '%00', 'apply'], 'POST'],
+      [['documents', ''], 'GET'],
+    ];
+    for (const [path, method] of maliciousPaths) {
+      expect(adminRouteAllowed(path, method), `${method} ${JSON.stringify(path)}`).toBe(false);
+      expect(routeNeedsStepUp(path, method), `step-up ${method} ${JSON.stringify(path)}`).toBe(false);
+    }
+  });
+
+  it('enforces exact route shapes across tutorials, categories, media, audit, documents, changesets, and sources', () => {
+    const id = '12345678-1234-4234-8234-123456789abc';
+    // Allowed shapes
+    for (const [path, method] of [
+      [['tutorials'], 'GET'],
+      [['tutorials'], 'POST'],
+      [['tutorials', 'reorder'], 'POST'],
+      [['tutorials', id, 'revisions'], 'GET'],
+      [['tutorials', id, 'revisions'], 'POST'],
+      [['tutorials', id, 'archive'], 'POST'],
+      [['tutorials', id, 'restore'], 'POST'],
+      [['tutorials', id, 'revisions', '1', 'publish'], 'POST'],
+      [['tutorials', id, 'revisions', '2', 'rollback'], 'POST'],
+      [['tutorial-categories'], 'GET'],
+      [['tutorial-categories'], 'POST'],
+      [['tutorial-categories', 'reorder'], 'POST'],
+      [['tutorial-categories', id, 'revisions'], 'GET'],
+      [['tutorial-categories', id, 'revisions'], 'POST'],
+      [['tutorial-categories', id, 'archive'], 'POST'],
+      [['tutorial-categories', id, 'restore'], 'POST'],
+      [['tutorial-categories', id, 'revisions', '1', 'publish'], 'POST'],
+      [['tutorial-categories', id, 'revisions', '2', 'rollback'], 'POST'],
+      [['tutorial-media'], 'GET'],
+      [['tutorial-media', id], 'DELETE'],
+      [['source-studio', 'capabilities'], 'GET'],
+      [['source-preview'], 'POST'],
+      [['audit'], 'GET'],
+      [['documents'], 'GET'],
+      [['documents', '14'], 'GET'],
+      [['source-changesets'], 'GET'],
+      [['source-changesets'], 'POST'],
+      [['source-changesets', id], 'GET'],
+      [['source-changesets', id], 'PUT'],
+      [['source-changesets', id], 'DELETE'],
+      [['source-changesets', id, 'validate'], 'POST'],
+      [['source-changesets', id, 'apply'], 'POST'],
+      [['sources'], 'GET'],
+      [['sources'], 'POST'],
+      [['sources', 'Azora'], 'GET'],
+      [['sources', 'Azora', 'revisions'], 'GET'],
+      [['sources', 'Azora', 'revisions'], 'POST'],
+      [['sources', 'Azora', 'revisions', '14'], 'GET'],
+      [['sources', 'Azora', 'revisions', '14', 'validate'], 'POST'],
+      [['sources', 'Azora', 'operational-mode'], 'PUT'],
+      [['sources', 'Azora', 'editor-draft'], 'GET'],
+      [['sources', 'Azora', 'editor-draft'], 'POST'],
+      [['sources', 'Azora', 'editor-draft'], 'PUT'],
+      [['sources', 'Azora', 'editor-draft'], 'DELETE'],
+      [['sources', 'Azora', 'editor-draft', 'validate'], 'POST'],
+      [['sources', 'Azora', 'editor-draft', 'finalize'], 'POST'],
+      [['sources', 'Azora', 'editor-draft', 'publish'], 'POST'],
+    ] as const) {
+      expect(adminRouteAllowed([...path], method), `allow ${method} ${path.join('/')}`).toBe(true);
+    }
+
+    // Disallowed shapes
+    for (const [path, method] of [
+      [['tutorials', id], 'DELETE'],
+      [['tutorials', id, 'unknown'], 'POST'],
+      [['tutorials', id, 'revisions', '0', 'publish'], 'POST'],
+      [['tutorials', id, 'revisions', 'abc', 'publish'], 'POST'],
+      [['tutorials', id, 'revisions', '1', 'publish'], 'GET'],
+      [['tutorial-categories', id], 'DELETE'],
+      [['tutorial-media'], 'POST'],
+      [['tutorial-media'], 'DELETE'],
+      [['tutorial-media', id], 'GET'],
+      [['tutorial-media', id, 'extra'], 'DELETE'],
+      [['audit', 'extra'], 'GET'],
+      [['audit'], 'POST'],
+      [['documents', '0'], 'GET'],
+      [['documents', '14', 'extra'], 'GET'],
+      [['documents', 'republish'], 'GET'],
+      [['source-changesets'], 'DELETE'],
+      [['source-changesets', id, 'apply'], 'PUT'],
+      [['source-changesets', id, 'unknown'], 'POST'],
+      [['source-changesets', id, 'nested', 'apply'], 'POST'],
+      [['sources', 'Azora', 'unknown'], 'GET'],
+      [['sources', 'Azora', 'revisions', '0'], 'GET'],
+      [['sources', 'Azora', 'editor-draft', 'publish'], 'PUT'],
+      [['sources', 'Azora', 'editor-draft', 'finalize'], 'DELETE'],
+    ] as const) {
+      expect(adminRouteAllowed([...path], method), `deny ${method} ${path.join('/')}`).toBe(false);
+    }
+  });
+
   it('requires CSRF and one-time step-up at the correct boundaries', () => {
     expect(isMutatingMethod('POST')).toBe(true);
     expect(isMutatingMethod('GET')).toBe(false);

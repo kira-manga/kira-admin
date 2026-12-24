@@ -1,0 +1,138 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { AdminSessionCookie } from '@/lib/server-session';
+import { createSessionFixture, fixtureSigningSecret, signedRequestHeaders } from '@/test/server-session-fixture';
+
+const adminOrigin = 'https://admin.example.test';
+const fetchMock = vi.fn<typeof fetch>();
+let session: AdminSessionCookie;
+
+beforeEach(() => {
+  vi.resetModules();
+  vi.stubEnv('NODE_ENV', 'production');
+  vi.stubEnv('KIRA_BACKEND_URL', 'http://backend:8080');
+  vi.stubEnv('KIRA_ADMIN_ORIGIN', adminOrigin);
+  vi.stubEnv('KIRA_ADMIN_TRUSTED_INGRESS', 'false');
+  vi.stubEnv('KIRA_ADMIN_SESSION_SECRET', fixtureSigningSecret);
+  session = createSessionFixture('fixture-proxy-hardening-jwt');
+  fetchMock.mockReset();
+  vi.stubGlobal('fetch', fetchMock);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+describe('backend BFF proxy traversal, body cap, and response header hardening', () => {
+  it.each([
+    { method: 'PUT' as const, path: ['tutorials', '..', 'sources', 'Azora', 'operational-mode'] },
+    { method: 'GET' as const, path: ['tutorials', '.', 'revisions'] },
+    { method: 'POST' as const, path: ['sources', '..', 'source-catalog-v2', 'cutover'] },
+    { method: 'PUT' as const, path: ['sources', 'Azora/disable', 'editor-draft'] },
+    { method: 'PUT' as const, path: ['sources', 'Azora\\disable', 'editor-draft'] },
+    { method: 'PUT' as const, path: ['sources', 'Azora%2f..%2fdisable', 'editor-draft'] },
+    { method: 'PUT' as const, path: ['sources', 'Azora\u0000', 'editor-draft'] },
+    { method: 'PUT' as const, path: ['sources', '', 'editor-draft'] },
+    { method: 'GET' as const, path: ['audit', 'extra'] },
+    { method: 'DELETE' as const, path: ['tutorials', '12345678-1234-4234-8234-123456789abc'] },
+  ])('rejects disallowed or traversal path $method $path before calling upstream', async ({ method, path }) => {
+    const handlers = await import('./route');
+    const response = await handlers[method](
+      new Request(`${adminOrigin}/api/backend/safe-placeholder`, {
+        method,
+        headers: signedRequestHeaders(session),
+        ...(method === 'GET' ? {} : { body: '{}' }),
+      }),
+      { params: Promise.resolve({ path }) },
+    );
+    expect(response.status).toBe(404);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects requests whose Content-Length exceeds 5 MiB with 413 before upstream', async () => {
+    const { PUT } = await import('./route');
+    const path = ['sources', 'Azora', 'editor-draft'];
+    const response = await PUT(
+      new Request(`${adminOrigin}/api/backend/${path.join('/')}`, {
+        method: 'PUT',
+        headers: signedRequestHeaders(session, [], {
+          'Content-Type': 'application/json',
+          'Content-Length': String(5 * 1024 * 1024 + 1),
+        }),
+        body: '{}',
+      }),
+      { params: Promise.resolve({ path }) },
+    );
+    expect(response.status).toBe(413);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects streamed bodies exceeding 5 MiB with 413 and cancels the reader', async () => {
+    const { PUT } = await import('./route');
+    const path = ['sources', 'Azora', 'editor-draft'];
+    const cancel = vi.fn();
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent >= 6) {
+          controller.close();
+          return;
+        }
+        sent += 1;
+        controller.enqueue(new Uint8Array(1024 * 1024));
+      },
+      cancel,
+    });
+    const request = new Request(`${adminOrigin}/api/backend/${path.join('/')}`, {
+      method: 'PUT',
+      headers: signedRequestHeaders(session, [], { 'Content-Type': 'application/json' }),
+      body,
+      duplex: 'half',
+    } as RequestInit);
+
+    const response = await PUT(request, { params: Promise.resolve({ path }) });
+    expect(response.status).toBe(413);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('defaults Cache-Control to no-store and forwards only validated numeric Retry-After on 429/503', async () => {
+    const { GET } = await import('./route');
+
+    fetchMock.mockResolvedValueOnce(new Response('{"items":[]}', {
+      status: 200,
+      headers: { 'Content-Type': 'application/json', 'Retry-After': '30' },
+    }));
+    const ok = await GET(
+      new Request(`${adminOrigin}/api/backend/audit`, { headers: signedRequestHeaders(session) }),
+      { params: Promise.resolve({ path: ['audit'] }) },
+    );
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get('cache-control')).toBe('no-store');
+    expect(ok.headers.get('retry-after')).toBeNull();
+
+    for (const [status, retryAfter, expected] of [
+      [429, '45', '45'],
+      [503, '120', '120'],
+      [429, 'not-a-number', null],
+      [503, '1234567', null],
+    ] as const) {
+      fetchMock.mockResolvedValueOnce(new Response('{"detail":"busy"}', {
+        status,
+        headers: { 'Content-Type': 'application/json', 'Retry-After': retryAfter },
+      }));
+      const res = await GET(
+        new Request(`${adminOrigin}/api/backend/audit`, { headers: signedRequestHeaders(session) }),
+        { params: Promise.resolve({ path: ['audit'] }) },
+      );
+      expect(res.status).toBe(status);
+      expect(res.headers.get('cache-control')).toBe('no-store');
+      expect(res.headers.get('retry-after')).toBe(expected);
+    }
+  });
+});

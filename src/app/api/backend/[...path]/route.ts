@@ -1,13 +1,14 @@
 import { NextResponse } from 'next/server';
 
-import { adminRouteAllowed, isComplaintBatchPath, isMutatingMethod, routeNeedsStepUp } from '@/lib/admin-route-policy';
+import { adminRouteAllowed, hasSafePathSegments, isComplaintBatchPath, isMutatingMethod, routeNeedsStepUp } from '@/lib/admin-route-policy';
 import { proxyComplaintMutation } from '@/lib/server-complaint-mutation';
 import { proxyComplaintRead } from '@/lib/server-complaint-read';
 import { backendUrl } from '@/lib/server-config';
 import { requireCsrf, requireSameOrigin } from '@/lib/server-security';
 import { readAdminProof, readAdminSession, retireProofCookie, sessionFailure, type AdminProofCookie } from '@/lib/server-session';
 
-const upstreamTimeoutMs = 65_000;
+const upstreamTimeoutMs = 55_000;
+const maxRequestBodyBytes = 5 * 1024 * 1024;
 const historyCursorHeader = 'X-Kira-History-Next-Before';
 export const dynamic = 'force-dynamic';
 
@@ -17,10 +18,58 @@ function historyCursorMaximum(path: string[]) {
   return null;
 }
 
+async function readBoundedBody(request: Request, maxBytes: number): Promise<{ ok: true; body: ArrayBuffer } | { ok: false; response: Response }> {
+  const contentLength = request.headers.get('content-length');
+  if (contentLength !== null && /^[0-9]+$/.test(contentLength) && Number(contentLength) > maxBytes) {
+    return {
+      ok: false,
+      response: Response.json({ detail: 'Request body exceeds the maximum allowed size.' }, { status: 413, headers: { 'Cache-Control': 'no-store' } }),
+    };
+  }
+  if (!request.body) return { ok: true, body: new ArrayBuffer(0) };
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let completed = false;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        completed = true;
+        break;
+      }
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        return {
+          ok: false,
+          response: Response.json({ detail: 'Request body exceeds the maximum allowed size.' }, { status: 413, headers: { 'Cache-Control': 'no-store' } }),
+        };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return {
+      ok: false,
+      response: Response.json({ detail: 'Invalid request body.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } }),
+    };
+  } finally {
+    if (!completed) await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  const result = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    result.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, body: result.buffer };
+}
+
 async function proxy(request: Request, context: { params: Promise<{ path: string[] }> }) {
   const { path } = await context.params;
-  if (!path.length || !adminRouteAllowed(path, request.method)) {
-    return Response.json({ detail: 'Admin route is not allowed.' }, { status: 404 });
+  if (!hasSafePathSegments(path) || !adminRouteAllowed(path, request.method)) {
+    return Response.json({ detail: 'Admin route is not allowed.' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });
   }
   if (path[0] === 'complaints' && (['PATCH', 'DELETE'].includes(request.method) || request.method === 'POST' && isComplaintBatchPath(path))) return proxyComplaintMutation(request, path);
   if (path[0] === 'complaints') return proxyComplaintRead(request, path);
@@ -41,7 +90,26 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
     if (sourceMutation) proof = readAdminProof(request.headers, session, 'source-admin-mutation');
   } catch (error) { return sessionFailure(error); }
 
-  const upstreamUrl = `${backendUrl}/api/v1/admin/${path.map(encodeURIComponent).join('/')}${incomingUrl.search}`;
+  const backendBase = new URL(backendUrl);
+  const encodedPath = path.map(encodeURIComponent).join('/');
+  const expectedPathname = `${backendBase.pathname.replace(/\/$/, '')}/api/v1/admin/${encodedPath}`;
+  let target: URL;
+  try {
+    target = new URL(`${backendUrl}/api/v1/admin/${encodedPath}${incomingUrl.search}`);
+  } catch {
+    return Response.json({ detail: 'Admin route is not allowed.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
+  }
+  if (target.origin !== backendBase.origin || target.pathname !== expectedPathname) {
+    return Response.json({ detail: 'Admin route is not allowed.' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });
+  }
+
+  let body: ArrayBuffer | undefined;
+  if (!['GET', 'HEAD'].includes(request.method)) {
+    const bodyResult = await readBoundedBody(request, maxRequestBodyBytes);
+    if (!bodyResult.ok) return bodyResult.response;
+    body = bodyResult.body;
+  }
+
   const headers = new Headers({
     Authorization: `Bearer ${session.token}`,
     Accept: 'application/json, application/problem+json',
@@ -54,10 +122,10 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
 
   let upstream: Response;
   try {
-    upstream = await fetch(upstreamUrl, {
+    upstream = await fetch(target.toString(), {
       method: request.method,
       headers,
-      body: ['GET', 'HEAD'].includes(request.method) ? undefined : await request.arrayBuffer(),
+      body,
       cache: 'no-store',
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(upstreamTimeoutMs)]),
       redirect: 'manual',
@@ -71,7 +139,7 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
     });
     return Response.json(
       { detail: timedOut ? 'The production API timed out while processing the request.' : 'The production API could not be reached.' },
-      { status: timedOut ? 504 : 502 },
+      { status: timedOut ? 504 : 502, headers: { 'Cache-Control': 'no-store' } },
     );
   }
 
@@ -79,6 +147,13 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
   for (const name of ['content-type', 'etag', 'cache-control']) {
     const value = upstream.headers.get(name);
     if (value) responseHeaders.set(name, value);
+  }
+  const retryAfter = upstream.headers.get('retry-after');
+  if ((upstream.status === 429 || upstream.status === 503) && retryAfter !== null && /^[0-9]{1,6}$/.test(retryAfter)) {
+    responseHeaders.set('Retry-After', retryAfter);
+  }
+  if (!responseHeaders.has('cache-control')) {
+    responseHeaders.set('Cache-Control', 'no-store');
   }
   if (request.method === 'GET' && upstream.ok) {
     const maximum = historyCursorMaximum(path);

@@ -67,7 +67,8 @@ describe('apiFetchWithMeta additive history metadata', () => {
 
   it.each([
     { status: 409, body: JSON.stringify({ detail: 'Draft version conflict.', title: 'Ignored title' }), message: 'Draft version conflict.' },
-    { status: 400, body: JSON.stringify({ fieldErrors: [{ message: 'Invalid revision.' }] }), message: 'Invalid revision.' },
+    { status: 400, body: JSON.stringify({ errors: [{ code: 'INVALID_VALUE', path: 'steps[0].id', message: 'Invalid step id.' }] }), message: 'steps[0].id: Invalid step id.' },
+    { status: 400, body: JSON.stringify({ errors: [{ code: 'INVALID_VALUE', message: 'Invalid revision.' }] }), message: 'Invalid revision.' },
     { status: 502, body: 'not JSON', message: 'Request failed (502)' },
   ])('preserves ApiError status/message at $status instead of returning metadata', async ({ status, body, message }) => {
     const { apiFetchWithMeta, ApiError } = await import('./client-api');

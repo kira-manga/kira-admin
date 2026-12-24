@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useState } from 'react';
 
 import { useActionOwner } from '@/lib/action-owner';
 import { ApiError } from '@/lib/client-api';
@@ -48,11 +48,22 @@ function StepUpDialogSession({ action, scope, onCancel, onApproved, onSessionExp
     }
   }
 
-  function cancel() {
+  const cancel = useCallback(() => {
     // Claim cancellation synchronously too: a same-turn submit must not start
     // verification while the parent's dismissal is waiting to commit.
     if (owner.acquire()) onCancel();
-  }
+  }, [onCancel, owner]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) {
+        event.preventDefault();
+        cancel();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [busy, cancel]);
 
   return (
     <div className="modal-layer" role="dialog" aria-modal="true" aria-label="Confirm protected action">

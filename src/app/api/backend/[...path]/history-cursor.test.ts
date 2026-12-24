@@ -82,7 +82,7 @@ afterEach(() => {
 
 describe('real history BFF response boundary', () => {
   it('preserves encoded segments, duplicate-bearing query bytes, raw array streaming and the narrow header allowlist', async () => {
-    const path = ['sources', 'Azora /%?', 'revisions'];
+    const path = ['sources', 'Azora ?+', 'revisions'];
     const query = '?size=020&beforeRevision=00014&fixture=a%2fb+z&fixture=second';
     const controller = new AbortController();
     const upstream = historyResponse('14');
@@ -99,7 +99,7 @@ describe('real history BFF response boundary', () => {
     });
     expect(fetchMock).toHaveBeenCalledOnce();
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe(`http://backend:8080/api/v1/admin/sources/Azora%20%2F%25%3F/revisions${query}`);
+    expect(url).toBe(`http://backend:8080/api/v1/admin/sources/Azora%20%3F%2B/revisions${query}`);
     expect(init).toMatchObject({ method: 'GET', cache: 'no-store', signal: expect.any(AbortSignal) });
     expect(init?.body).toBeUndefined();
     expect(Object.fromEntries(new Headers(init?.headers))).toEqual({
@@ -162,12 +162,21 @@ describe('real history BFF response boundary', () => {
 
   it.each([
     { path: ['sources'] }, { path: ['sources', 'Azora'] }, { path: ['sources', 'Azora', 'revisions', '14'] },
-    { path: ['sources', 'Azora/revisions'] }, { path: ['documents', '14'] }, { path: ['documents', ''] }, { path: ['audit'] },
+    { path: ['documents', '14'] }, { path: ['audit'] },
   ])('does not forward history metadata on another GET shape $path', async ({ path }) => {
     fetchMock.mockResolvedValue(historyResponse('14'));
     const response = await proxy(path);
     expect(response.status).toBe(200);
     expect(response.headers.get(cursorHeader)).toBeNull();
+  });
+
+  it.each([
+    { path: ['sources', 'Azora/revisions'] }, { path: ['documents', ''] },
+  ])('rejects malformed GET segment shape $path before upstream', async ({ path }) => {
+    const response = await proxy(path);
+    expect(response.status).toBe(404);
+    expect(response.headers.get(cursorHeader)).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it.each([400, 404, 500, 304])('does not forward cursor metadata on an unsuccessful history GET (%i)', async (status) => {

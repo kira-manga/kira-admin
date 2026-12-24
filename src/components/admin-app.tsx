@@ -80,8 +80,8 @@ export function AdminApp() {
   return (
     <AdminShell key={session.generation} session={session} view={view} onView={setView} onLogout={() => logout()}>
       {view === 'overview' ? <OverviewView onNavigate={setView} /> : null}
-      {view === 'sources' ? <SourcesView /> : null}
-      {view === 'changesets' ? <ChangesetsView /> : null}
+      {view === 'sources' ? <SourcesView onSessionExpired={() => logout(false)} /> : null}
+      {view === 'changesets' ? <ChangesetsView onSessionExpired={() => logout(false)} /> : null}
       {view === 'audit' ? <AuditView /> : null}
       {view === 'tutorials' ? <TutorialsView /> : null}
       {view === 'categories' ? <CategoriesView /> : null}
