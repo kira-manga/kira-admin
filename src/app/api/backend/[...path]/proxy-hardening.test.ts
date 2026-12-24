@@ -78,7 +78,7 @@ describe('backend BFF proxy traversal, body cap, and response header hardening',
     let sent = 0;
     const body = new ReadableStream<Uint8Array>({
       pull(controller) {
-        if (sent >= 6) {
+        if (sent >= 12) {
           controller.close();
           return;
         }
@@ -98,6 +98,7 @@ describe('backend BFF proxy traversal, body cap, and response header hardening',
     expect(response.status).toBe(413);
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(cancel).toHaveBeenCalledOnce();
+    expect(sent).toBeLessThan(12);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
