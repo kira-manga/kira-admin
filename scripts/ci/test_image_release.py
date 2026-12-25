@@ -695,6 +695,42 @@ class ArchiveAndScanTests(OfflineCase):
             with self.subTest(version=version), self.assertRaises(release.Refused):
                 release.validate_scan(report, IMAGE)
 
+    def test_containerd_oci_manifest_id_resolves_verified_config_id_for_grype(self):
+        config_raw = release.canonical({'os': 'linux', 'architecture': 'amd64', 'rootfs': {'type': 'layers', 'diff_ids': []}})
+        config_id = 'sha256:' + release.digest(config_raw)
+        oci_manifest = release.canonical({
+            'schemaVersion': 2,
+            'mediaType': 'application/vnd.oci.image.manifest.v1+json',
+            'config': {'mediaType': 'application/vnd.oci.image.config.v1+json', 'digest': config_id, 'size': len(config_raw)},
+            'layers': [],
+        })
+        manifest_id = 'sha256:' + release.digest(oci_manifest)
+        index_raw = release.canonical({
+            'schemaVersion': 2,
+            'mediaType': 'application/vnd.oci.image.index.v1+json',
+            'manifests': [{'mediaType': 'application/vnd.oci.image.manifest.v1+json', 'digest': manifest_id, 'size': len(oci_manifest)}],
+        })
+        docker_manifest = release.canonical([{'Config': 'blobs/sha256/' + config_id[7:], 'RepoTags': ['kira-admin:' + SHA], 'Layers': []}])
+        archive = self.tmp / 'oci-image.tar'
+        with tarfile.open(archive, 'w') as bundle:
+            for name, content in (
+                ('oci-layout', b'{"imageLayoutVersion":"1.0.0"}'),
+                ('index.json', index_raw),
+                ('manifest.json', docker_manifest),
+                ('blobs/sha256/' + manifest_id[7:], oci_manifest),
+                ('blobs/sha256/' + config_id[7:], config_raw),
+            ):
+                info = tarfile.TarInfo(name)
+                info.size = len(content)
+                bundle.addfile(info, io.BytesIO(content))
+        self.assertEqual(release.archive_scan_target(archive, manifest_id), config_id)
+        self.assertEqual(release.archive_scan_target(archive, config_id), config_id)
+        report = scan_report()
+        report['source']['target']['imageID'] = config_id
+        self.assertTrue(release.validate_scan(report, release.archive_scan_target(archive, manifest_id))['valid'])
+        with self.assertRaises(release.Refused):
+            release.archive_scan_target(archive, 'sha256:' + 'f' * 64)
+
 
 class ApiTests(OfflineCase):
     def test_policy_graphql_transport_is_fixed_authenticated_bounded_and_never_redirects(self):

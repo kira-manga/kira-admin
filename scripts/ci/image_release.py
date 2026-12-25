@@ -471,6 +471,69 @@ def validate_policy(environment, branches, protection, *, bypass_proof=None, rep
                              'main_only': True, 'self_review': True, 'admin_bypass': False}))
 
 
+def archive_scan_target(archive, expected_image):
+    """Resolve the exact config ID Grype scans from a Docker archive.
+
+    Classic Docker overlay2 reports the config digest as image ID, while Docker 29+
+    containerd reports the OCI manifest digest as BUILT_IMAGE_ID / docker inspect .Id
+    while Grype's docker-archive source reports the manifest's config digest as
+    source.target.imageID. Only accept a config digest cryptographically bound to
+    expected_image inside this exact archive.
+    """
+    expected = image_id(expected_image)
+    with tarfile.open(archive, 'r:') as bundle:
+        members = {}
+        for member in bundle.getmembers():
+            if member.isfile():
+                members[member.name.removeprefix('./')] = member
+        if 'manifest.json' not in members:
+            return expected
+
+        def read_member(name, limit=1024 * 1024):
+            member = members.get(name)
+            need(member is not None and 0 < member.size <= limit, 'missing or oversized image metadata')
+            with bundle.extractfile(member) as source:
+                data = source.read(limit + 1)
+            need(len(data) == member.size and len(data) <= limit, 'truncated or oversized image metadata')
+            return data
+
+        manifest = parse_json(read_member('manifest.json', 64 * 1024), 64 * 1024)
+        need(type(manifest) is list and len(manifest) == 1 and type(manifest[0]) is dict,
+             'archive must contain exactly one image')
+        config_name = manifest[0].get('Config')
+        need(isinstance(config_name, str), 'missing image config path')
+        config_raw = read_member(config_name, 1024 * 1024)
+        config_id = 'sha256:' + digest(config_raw)
+        need(config_name in (config_id[7:] + '.json', 'blobs/sha256/' + config_id[7:]),
+             'archive config path/digest mismatch')
+        if config_id == expected:
+            return config_id
+        need('oci-layout' in members and 'index.json' in members, 'archive image identity mismatch')
+        need(parse_json(read_member('oci-layout', 4096), 4096) == {'imageLayoutVersion': '1.0.0'},
+             'unsupported OCI layout')
+        index = parse_json(read_member('index.json', 64 * 1024), 64 * 1024)
+        manifests = index.get('manifests') if type(index) is dict else None
+        need(index.get('schemaVersion') == 2 and type(manifests) is list and len(manifests) == 1
+             and type(manifests[0]) is dict, 'unexpected OCI index')
+        target_digest = image_id(manifests[0].get('digest'))
+        need(target_digest == expected, 'archive image identity mismatch')
+        oci_raw = read_member('blobs/sha256/' + target_digest[7:], 64 * 1024)
+        need('sha256:' + digest(oci_raw) == target_digest, 'OCI manifest digest mismatch')
+        oci = parse_json(oci_raw, 64 * 1024)
+        need(type(oci) is dict and oci.get('schemaVersion') == 2, 'invalid OCI manifest')
+        if type(oci.get('manifests')) is list and len(oci['manifests']) == 1:
+            inner = oci['manifests'][0]
+            inner_digest = image_id(inner.get('digest') if type(inner) is dict else None)
+            oci_raw = read_member('blobs/sha256/' + inner_digest[7:], 64 * 1024)
+            need('sha256:' + digest(oci_raw) == inner_digest, 'OCI inner manifest digest mismatch')
+            oci = parse_json(oci_raw, 64 * 1024)
+            need(type(oci) is dict and oci.get('schemaVersion') == 2, 'invalid OCI inner manifest')
+        oci_config = oci.get('config')
+        need(type(oci_config) is dict and oci_config.get('digest') == config_id
+             and oci_config.get('size') == len(config_raw), 'OCI config descriptor mismatch')
+        return config_id
+
+
 def validate_scan(report, expected_image, now=None):
     now = time.time() if now is None else now
     descriptor = report.get('descriptor', {})
@@ -559,7 +622,9 @@ def validate_receipt(directory, metadata, ctx):
     need(scan['bytes'] == len(raw) and scan['sha256'] == digest(raw) and scan['policy'] == SCAN_POLICY
          and scan['result'] == 'pass' and scan['tool'] == {'name': 'grype', 'version': GRYPE_VERSION,
                                                          'archive_sha256': GRYPE_SHA}, 'scan receipt mismatch')
-    need(scan['database'] == validate_scan(parse_json(raw, MAX_SCAN), image['id']), 'scan database receipt mismatch')
+    need(scan['database'] == validate_scan(
+        parse_json(raw, MAX_SCAN), archive_scan_target(directory / 'image.tar', image['id']),
+    ), 'scan database receipt mismatch')
     return receipt
 
 
@@ -803,7 +868,7 @@ def produce(directory, ctx, identity):
                  '--scope', 'squashed', '--output', 'json', 'docker-archive:' + str(plain)],
                 seconds=300, maximum=MAX_SCAN, output=target, env=scan_env, errors=errors)
     raw_scan = file_bytes(directory / 'scan.json', MAX_SCAN)
-    database = validate_scan(parse_json(raw_scan, MAX_SCAN), image['id'])
+    database = validate_scan(parse_json(raw_scan, MAX_SCAN), archive_scan_target(plain, image['id']))
     receipt = {'schema': 1, 'purpose': 'production-candidate' if production else 'no-deploy-rehearsal',
                'source': {'repository': REPOSITORY, 'repository_id': ctx['repository_id'], 'sha': ctx['sha'], 'tree': tree},
                'producer': {'workflow': CI, 'run_id': ctx['run_id'], 'run_attempt': ctx['run_attempt'],
