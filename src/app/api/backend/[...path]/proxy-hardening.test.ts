@@ -147,7 +147,6 @@ describe('backend BFF proxy traversal, body cap, and response header hardening',
     const body = new ReadableStream<Uint8Array>({
       pull() {
         startedPull();
-        return new Promise<void>(() => {});
       },
       cancel,
     });

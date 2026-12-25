@@ -45,11 +45,10 @@ async function readBoundedBody(
   const chunks: Uint8Array[] = [];
   let total = 0;
   let completed = false;
-  let cancelled = false;
+  let cancelPromise: Promise<void> | null = null;
   const cancelReader = () => {
-    if (cancelled) return Promise.resolve();
-    cancelled = true;
-    return reader.cancel().catch(() => {});
+    if (!cancelPromise) cancelPromise = reader.cancel().catch(() => {});
+    return cancelPromise;
   };
   let abortReject: ((reason?: unknown) => void) | null = null;
   const abortedPromise = new Promise<never>((_, reject) => {

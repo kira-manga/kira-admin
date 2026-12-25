@@ -37,8 +37,17 @@ async function setScenario(scenario) {
   }
 }
 
+async function waitUntil(page, predicate, timeoutMs = 15_000, label = 'condition') {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await page.evaluate(predicate)) return;
+    await page.waitForTimeout(50);
+  }
+  throw new Error(`Timed out after ${timeoutMs}ms waiting for ${label}`);
+}
+
 async function waitForImages(page) {
-  await page.waitForFunction(() => [...document.images].every((img) => img.complete), { timeout: 15_000 });
+  await waitUntil(page, () => [...document.images].every((img) => img.complete), 15_000, 'images to load');
 }
 
 async function assertVisualInvariants(page, name) {
@@ -120,7 +129,7 @@ async function navigate(page, label, isMobile = false) {
   }
   await page.locator('.sidebar nav button', { has: page.locator('strong', { hasText: label }) }).click();
   if (isMobile) {
-    await page.waitForFunction(() => !document.querySelector('.sidebar.sidebar-open'), { timeout: 5_000 });
+    await waitUntil(page, () => !document.querySelector('.sidebar.sidebar-open'), 5_000, 'sidebar closed');
   }
 }
 
@@ -205,13 +214,13 @@ async function main() {
       await page.waitForSelector('.preview-output', { timeout: 10_000 });
       await capture(desktop, '06-sources-editor-validation-preview-desktop', { route: '#sources/editor', fullPage: false });
       await page.click('button[aria-label="Close editor"]');
-      await page.waitForFunction(() => !document.querySelector('[aria-label="Source draft editor"]'), { timeout: 5_000 });
+      await waitUntil(page, () => !document.querySelector('[aria-label="Source draft editor"]'), 5_000, 'source editor closed');
 
       await page.click('.mode-switch button:has-text("Disabled")');
       await page.waitForSelector('[role="dialog"][aria-label="Confirm protected action"]', { timeout: 10_000 });
       await capture(desktop, '07-step-up-dialog-desktop', { route: '#sources/step-up', fullPage: false });
       await page.click('[role="dialog"] button:has-text("Cancel")');
-      await page.waitForFunction(() => !document.querySelector('[aria-label="Confirm protected action"]'), { timeout: 5_000 });
+      await waitUntil(page, () => !document.querySelector('[aria-label="Confirm protected action"]'), 5_000, 'step-up closed');
 
       // Changesets (open + applied)
       await navigate(page, 'Changesets');
@@ -238,7 +247,7 @@ async function main() {
       await page.waitForSelector('[role="dialog"][aria-label="Create a tutorial"]', { timeout: 10_000 });
       await capture(desktop, '12-tutorials-create-modal-desktop', { route: '#tutorials/create', fullPage: false });
       await page.click('[role="dialog"] .modal-card button[aria-label="Close dialog"]');
-      await page.waitForFunction(() => !document.querySelector('[aria-label="Create a tutorial"]'), { timeout: 5_000 });
+      await waitUntil(page, () => !document.querySelector('[aria-label="Create a tutorial"]'), 5_000, 'create tutorial closed');
 
       await page.click('button:has-text("Create revision")');
       await page.waitForSelector('[role="dialog"][aria-label^="Tutorial revision editor"]', { timeout: 15_000 });
@@ -266,7 +275,7 @@ async function main() {
       await capture(desktop, '16-tutorial-editor-04-steps-desktop', { route: '#tutorials/editor/steps', fullPage: false });
 
       await page.click('button[aria-label="Close editor"]');
-      await page.waitForFunction(() => !document.querySelector('[aria-label^="Tutorial revision editor"]'), { timeout: 5_000 });
+      await waitUntil(page, () => !document.querySelector('[aria-label^="Tutorial revision editor"]'), 5_000, 'tutorial editor closed');
 
       // Categories (populated w/ RTL Arabic + Create modal + New Revision modal)
       await navigate(page, 'Categories');
@@ -277,13 +286,13 @@ async function main() {
       await page.waitForSelector('[role="dialog"][aria-label="Create a category"]', { timeout: 10_000 });
       await capture(desktop, '18-categories-create-modal-desktop', { route: '#categories/create', fullPage: false });
       await page.click('[role="dialog"] .modal-card button[aria-label="Close dialog"]');
-      await page.waitForFunction(() => !document.querySelector('[aria-label="Create a category"]'), { timeout: 5_000 });
+      await waitUntil(page, () => !document.querySelector('[aria-label="Create a category"]'), 5_000, 'create category closed');
 
       await page.click('button:has-text("New revision")');
       await page.waitForSelector('[role="dialog"][aria-label^="New revision for"]', { timeout: 10_000 });
       await capture(desktop, '19-categories-revision-modal-desktop', { route: '#categories/revision', fullPage: false });
       await page.click('[role="dialog"] .modal-card button[aria-label="Close dialog"]');
-      await page.waitForFunction(() => !document.querySelector('[aria-label^="New revision for"]'), { timeout: 5_000 });
+      await waitUntil(page, () => !document.querySelector('[aria-label^="New revision for"]'), 5_000, 'category revision closed');
 
       // Media (populated 4-col grid with real PNGs)
       await navigate(page, 'Media');
@@ -315,14 +324,14 @@ async function main() {
 
       await page.click('button:has-text("Search complaints")');
       await page.waitForSelector(`input[aria-label="Select complaint ${COMPLAINT_REPORT_1} for atomic batch"]:not([disabled])`, { timeout: 15_000 });
-      await page.waitForFunction(() => !document.querySelector('.spinner-wrap'), { timeout: 15_000 });
+      await waitUntil(page, () => !document.querySelector('.spinner-wrap'), 15_000, 'spinner finished');
       await page.check(`input[aria-label="Select complaint ${COMPLAINT_REPORT_1} for atomic batch"]`);
       await page.check(`input[aria-label="Select complaint ${COMPLAINT_REPORT_2} for atomic batch"]`);
       await page.click('button:has-text("Prepare permanent delete batch")');
       await page.waitForSelector('[aria-label="Retained complaint operation"]', { timeout: 15_000 });
       await capture(desktop, '25-complaints-retained-batch-desktop', { route: '#complaints/retained-batch' });
       await page.click('button:has-text("Cancel unsent delete batch")');
-      await page.waitForFunction(() => !document.querySelector('[aria-label="Retained complaint operation"]'), { timeout: 5_000 });
+      await waitUntil(page, () => !document.querySelector('[aria-label="Retained complaint operation"]'), 5_000, 'retained op cleared');
 
       // Empty states across Overview, Changesets, Audit, Tutorials, Media
       await setScenario('empty');
@@ -373,7 +382,7 @@ async function main() {
       await page.waitForSelector('.sidebar.sidebar-open', { timeout: 5_000 });
       await capture(mobile, '34-overview-mobile-drawer-open', { viewport: '390x844', route: '#drawer', fullPage: false });
       await page.click('button[aria-label="Close navigation"]');
-      await page.waitForFunction(() => !document.querySelector('.sidebar.sidebar-open'), { timeout: 5_000 });
+      await waitUntil(page, () => !document.querySelector('.sidebar.sidebar-open'), 5_000, 'sidebar closed');
 
       await navigate(page, 'Sources', true);
       await page.waitForSelector('.source-kpis', { timeout: 15_000 });
