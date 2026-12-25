@@ -67,6 +67,8 @@ describe('apiFetchWithMeta additive history metadata', () => {
 
   it.each([
     { status: 409, body: JSON.stringify({ detail: 'Draft version conflict.', title: 'Ignored title' }), message: 'Draft version conflict.' },
+    { status: 400, body: JSON.stringify({ detail: 'Validation failed.', errors: [{ code: 'INVALID_VALUE', path: 'steps[0].id', message: 'Invalid step id.' }] }), message: 'Validation failed. (steps[0].id: Invalid step id.)' },
+    { status: 400, body: JSON.stringify({ detail: 'Validation failed.', errors: [{ path: 'title.en', message: 'Required' }, { path: 'slug', message: 'Invalid format' }] }), message: 'Validation failed. (title.en: Required; slug: Invalid format)' },
     { status: 400, body: JSON.stringify({ errors: [{ code: 'INVALID_VALUE', path: 'steps[0].id', message: 'Invalid step id.' }] }), message: 'steps[0].id: Invalid step id.' },
     { status: 400, body: JSON.stringify({ errors: [{ code: 'INVALID_VALUE', message: 'Invalid revision.' }] }), message: 'Invalid revision.' },
     { status: 502, body: 'not JSON', message: 'Request failed (502)' },
@@ -76,5 +78,26 @@ describe('apiFetchWithMeta additive history metadata', () => {
     const request = apiFetchWithMeta('sources/fixture/revisions?size=20');
     await expect(request).rejects.toBeInstanceOf(ApiError);
     await expect(request).rejects.toMatchObject({ status, message });
+  });
+
+  it('notifies the registered session-expired handler only on local BFF KiraSession 401 challenges', async () => {
+    const { apiFetch, setSessionExpiredHandler } = await import('./client-api');
+    const expired = vi.fn();
+    setSessionExpiredHandler(expired);
+    try {
+      fetchMock.mockResolvedValueOnce(Response.json({ detail: 'Upstream unauthorized.' }, {
+        status: 401, headers: { 'WWW-Authenticate': 'Bearer realm="kira-api"' },
+      }));
+      await expect(apiFetch('sources')).rejects.toMatchObject({ status: 401 });
+      expect(expired).not.toHaveBeenCalled();
+
+      fetchMock.mockResolvedValueOnce(Response.json({ detail: 'Your admin session has expired.' }, {
+        status: 401, headers: { 'WWW-Authenticate': 'KiraSession realm="kira-admin-bff"' },
+      }));
+      await expect(apiFetch('sources')).rejects.toMatchObject({ status: 401 });
+      expect(expired).toHaveBeenCalledExactlyOnceWith(fixtureGeneration);
+    } finally {
+      setSessionExpiredHandler(null);
+    }
   });
 });

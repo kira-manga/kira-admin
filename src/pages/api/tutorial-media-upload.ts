@@ -87,9 +87,14 @@ export default function handler(request: NextApiRequest, response: NextApiRespon
     let timedOut = false;
     let finished = false;
     let requestEnded = false;
+    let wallTimer: ReturnType<typeof setTimeout> | undefined;
     const finish = () => {
       if (finished) return;
       finished = true;
+      if (wallTimer !== undefined) {
+        clearTimeout(wallTimer);
+        wallTimer = undefined;
+      }
       resolve();
     };
     const failResponse = (status: number, detail: string) => {
@@ -103,7 +108,6 @@ export default function handler(request: NextApiRequest, response: NextApiRespon
       finish();
     };
     response.once('finish', finish);
-    response.once('close', finish);
     response.once('error', finish);
 
     const upstreamRequest = transport(upstreamUrl, {
@@ -126,6 +130,19 @@ export default function handler(request: NextApiRequest, response: NextApiRespon
       });
       upstreamResponse.pipe(response);
     });
+
+    response.once('close', () => {
+      if (!response.writableFinished) {
+        upstreamRequest.destroy();
+      }
+      finish();
+    });
+
+    wallTimer = setTimeout(() => {
+      timedOut = true;
+      upstreamRequest.destroy(new Error('Production API upload timed out.'));
+      failResponse(504, 'The production API timed out while processing the upload.');
+    }, upstreamTimeoutMs);
 
     upstreamRequest.setTimeout(upstreamTimeoutMs, () => {
       timedOut = true;

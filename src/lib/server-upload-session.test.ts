@@ -44,7 +44,7 @@ beforeEach(() => {
   transport.http.mockReset();
   transport.https.mockReset();
 });
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
 describe('mounted Pages upload signed-session boundary', () => {
   it('streams using only the selected signed JWT, with the existing content length, type and deadline', async () => {
@@ -178,5 +178,33 @@ describe('mounted Pages upload signed-session boundary', () => {
     closeInput.stream.emit('close');
     await closeWork;
     expect(closeDestroySpy).toHaveBeenCalled();
+  });
+
+  it('destroys the upstream request when the response closes before finishing and enforces the 55s wall-clock deadline', async () => {
+    const closeInput = request();
+    const closeOutput = response();
+    const closeUpstream = Object.assign(new PassThrough(), { setTimeout: vi.fn() });
+    const closeDestroySpy = vi.spyOn(closeUpstream, 'destroy');
+    transport.http.mockReturnValueOnce(closeUpstream);
+    const { default: handler } = await import('../pages/api/tutorial-media-upload');
+    const closeWork = handler(closeInput.stream, closeOutput.stream);
+    closeOutput.stream.emit('close');
+    await closeWork;
+    expect(closeDestroySpy).toHaveBeenCalled();
+    closeInput.stream.destroy();
+
+    vi.useFakeTimers();
+    const slowInput = request();
+    const slowOutput = response();
+    const slowUpstream = Object.assign(new PassThrough(), { setTimeout: vi.fn() });
+    const slowDestroySpy = vi.spyOn(slowUpstream, 'destroy');
+    transport.http.mockReturnValueOnce(slowUpstream);
+    const slowWork = handler(slowInput.stream, slowOutput.stream);
+    await vi.advanceTimersByTimeAsync(55_000);
+    await slowWork;
+    expect(slowDestroySpy).toHaveBeenCalled();
+    expect(slowOutput.stream.statusCode).toBe(504);
+    expect(vi.getTimerCount()).toBe(0);
+    slowInput.stream.destroy();
   });
 });

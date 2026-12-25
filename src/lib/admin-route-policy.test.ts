@@ -83,11 +83,14 @@ describe('admin BFF route policy', () => {
   });
 
   it('allows the source editor and changeset workflow', () => {
+    const changesetId = '12345678-1234-1234-8234-123456789abc';
     expect(adminRouteAllowed(['sources'], 'GET')).toBe(true);
     expect(adminRouteAllowed(['sources', 'Azora', 'editor-draft'], 'PUT')).toBe(true);
     expect(adminRouteAllowed(['sources', 'Azora', 'editor-draft', 'publish'], 'POST')).toBe(true);
     expect(adminRouteAllowed(['sources', 'Azora', 'operational-mode'], 'PUT')).toBe(true);
-    expect(adminRouteAllowed(['source-changesets', 'id', 'apply'], 'POST')).toBe(true);
+    expect(adminRouteAllowed(['source-changesets', changesetId, 'apply'], 'POST')).toBe(true);
+    expect(adminRouteAllowed(['source-changesets', 'id', 'apply'], 'POST')).toBe(false);
+    expect(adminRouteAllowed(['source-changesets', changesetId.toUpperCase(), 'apply'], 'POST')).toBe(false);
     expect(adminRouteAllowed(['audit'], 'GET')).toBe(true);
     expect(adminRouteAllowed(['source-preview'], 'POST')).toBe(true);
   });
@@ -201,6 +204,9 @@ describe('admin BFF route policy', () => {
       [['documents', '14', 'extra'], 'GET'],
       [['documents', 'republish'], 'GET'],
       [['source-changesets'], 'DELETE'],
+      [['source-changesets', 'not-a-uuid'], 'GET'],
+      [['source-changesets', id.toUpperCase()], 'GET'],
+      [['source-changesets', id.toUpperCase(), 'apply'], 'POST'],
       [['source-changesets', id, 'apply'], 'PUT'],
       [['source-changesets', id, 'unknown'], 'POST'],
       [['source-changesets', id, 'nested', 'apply'], 'POST'],

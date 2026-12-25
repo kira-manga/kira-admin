@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useActionOwner } from '@/lib/action-owner';
-import { logoutSession, sessionFetch } from '@/lib/client-api';
+import { logoutSession, sessionFetch, setSessionExpiredHandler } from '@/lib/client-api';
 import { isTerminalComplaintOperation, type ComplaintOperation } from '@/lib/complaint-mutation-client';
 import type { AdminSession, NavView } from '@/lib/types';
 import { AdminShell } from './admin-shell';
@@ -60,7 +60,7 @@ export function AdminApp() {
     void refreshSession();
   }, [refreshSession]);
 
-  function logout(warn = true) {
+  const logout = useCallback((warn = true) => {
     const pending = complaintOperationRef.current;
     if (warn && pending && pending.phase !== 'prepared' && !isTerminalComplaintOperation(pending)
       && !window.confirm('A complaint operation is retained. Signing out will make it non-sendable; it does not cancel or establish its outcome. Continue?')) return;
@@ -72,7 +72,19 @@ export function AdminApp() {
     void work.catch(() => {
       if (mounted() && transition.current === version) setNotice('Signed out locally; server sign-out could not be confirmed.');
     });
-  }
+  }, [owner]);
+
+  useEffect(() => {
+    if (!session) {
+      setSessionExpiredHandler(null);
+      return;
+    }
+    const activeGeneration = session.generation;
+    setSessionExpiredHandler((generation) => {
+      if (generation === activeGeneration) logout(false);
+    });
+    return () => setSessionExpiredHandler(null);
+  }, [session, logout]);
 
   if (session === undefined) return <main className="boot-screen"><div className="brand-mark">K</div><Spinner label="Opening Admin Studio" /></main>;
   if (!session) return <LoginScreen onSuccess={refreshSession} notice={notice} />;

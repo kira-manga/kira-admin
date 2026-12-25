@@ -277,7 +277,7 @@ export function ComplaintDetailView({ controls }: { controls?: ComplaintDetailCo
   return (
     <div className="view-stack">
       <section className="view-heading"><div><h2>Complaint detail</h2><p>{controls ? 'TEST search, detail, single-complaint moderation and atomic status/delete batches. ' : 'Read-only TEST lookup. '}Use the configured TEST scope and a known complaint ID{controls ? ', or search below' : ''}. The backend enforces availability and access; this screen does not activate complaint APIs.</p></div></section>
-      <form className="panel" onSubmit={(event) => { void lookup(event); }}>
+      <form className="panel complaint-panel" onSubmit={(event) => { void lookup(event); }}>
         <Field label="TEST data scope ID" hint="Canonical UUID v4 supplied by the TEST environment owner.">
           <Input name="dataScopeId" value={scope} required maxLength={36} disabled={Boolean(operation)} autoComplete="off" autoCapitalize="none" spellCheck={false} onChange={(event) => { if (!operation) { invalidate(); setScope(event.target.value); } }} />
         </Field>
@@ -299,7 +299,7 @@ export function ComplaintDetailView({ controls }: { controls?: ComplaintDetailCo
         {loading ? <Spinner label="Loading complaint detail" /> : null}
         {error ? <p role="alert" className="notice notice-error">{error}</p> : null}
       </div>
-      {operation ? <section className="panel" aria-label="Retained complaint operation">
+      {operation ? <section className="panel complaint-panel" aria-label="Retained complaint operation">
         {!ownsOperation ? <p role="alert">{operation.phase === 'prepared'
           ? 'An unsent preparation from a previous session is non-sendable and is not rebound to this login.'
           : 'An operation from a previous session is retained and non-sendable. It is not canceled or rebound to this login. Tab loss cannot recover it; do not assume non-execution.'}</p> : <>
@@ -356,7 +356,7 @@ export function ComplaintDetailView({ controls }: { controls?: ComplaintDetailCo
           <p>Retained only in this application&apos;s memory. Signing out or losing the tab does not establish an outcome; no cross-session or durable recovery is provided.</p>
         </>}
       </section> : null}
-      {item ? <article className="panel" aria-label="Complaint detail result" tabIndex={-1} ref={detailResult}>
+      {item ? <article className="panel complaint-panel" aria-label="Complaint detail result" tabIndex={-1} ref={detailResult}>
         <h3>{complaintText(item.kind === 'NOTICE' ? 'System notice' : item.subject ?? 'Notice reply')}</h3>
         <StatusBadge status={item.status} />
         <dl>

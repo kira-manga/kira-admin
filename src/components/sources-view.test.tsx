@@ -522,4 +522,21 @@ describe('mounted SourcesView history windows', () => {
     expect(container.childElementCount).toBe(0);
     expect(requests).toHaveLength(before);
   });
+
+  it('exposes dialog semantics on the source draft editor overlay and closes on Escape when idle', async () => {
+    await readySources();
+    const editorPath = `/api/backend/sources/${encodeURIComponent(sourceA.api)}/editor-draft`;
+    const opened = plan('POST', editorPath);
+    await click(button('Open editor'));
+    await deliver(opened, Response.json(draftFor(), { headers: { ETag: '"draft-4"' } }));
+
+    const dialog = container.querySelector('[role="dialog"][aria-label="Source draft editor"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.getAttribute('aria-modal')).toBe('true');
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(container.querySelector('[role="dialog"][aria-label="Source draft editor"]')).toBeNull();
+  });
 });

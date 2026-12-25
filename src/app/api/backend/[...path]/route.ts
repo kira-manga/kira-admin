@@ -18,7 +18,11 @@ function historyCursorMaximum(path: string[]) {
   return null;
 }
 
-async function readBoundedBody(request: Request, maxBytes: number): Promise<{ ok: true; body: ArrayBuffer } | { ok: false; response: Response }> {
+async function readBoundedBody(
+  request: Request,
+  maxBytes: number,
+  signal: AbortSignal,
+): Promise<{ ok: true; body: ArrayBuffer } | { ok: false; response: Response }> {
   const contentLength = request.headers.get('content-length');
   if (contentLength !== null && /^[0-9]+$/.test(contentLength) && Number(contentLength) > maxBytes) {
     return {
@@ -27,13 +31,33 @@ async function readBoundedBody(request: Request, maxBytes: number): Promise<{ ok
     };
   }
   if (!request.body) return { ok: true, body: new ArrayBuffer(0) };
+  if (signal.aborted) {
+    const timedOut = signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError';
+    return {
+      ok: false,
+      response: Response.json(
+        { detail: timedOut ? 'Request timed out while reading the request body.' : 'Invalid request body.' },
+        { status: timedOut ? 504 : 400, headers: { 'Cache-Control': 'no-store' } },
+      ),
+    };
+  }
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
   let completed = false;
+  let cancelled = false;
+  const cancelReader = () => {
+    if (cancelled) return Promise.resolve();
+    cancelled = true;
+    return reader.cancel().catch(() => {});
+  };
+  const onAbort = () => { void cancelReader(); };
+  signal.addEventListener('abort', onAbort, { once: true });
   try {
     while (true) {
+      signal.throwIfAborted();
       const { done, value } = await reader.read();
+      signal.throwIfAborted();
       if (done) {
         completed = true;
         break;
@@ -49,12 +73,17 @@ async function readBoundedBody(request: Request, maxBytes: number): Promise<{ ok
       chunks.push(value);
     }
   } catch {
+    const timedOut = signal.aborted && signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError';
     return {
       ok: false,
-      response: Response.json({ detail: 'Invalid request body.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } }),
+      response: Response.json(
+        { detail: timedOut ? 'Request timed out while reading the request body.' : 'Invalid request body.' },
+        { status: timedOut ? 504 : 400, headers: { 'Cache-Control': 'no-store' } },
+      ),
     };
   } finally {
-    if (!completed) await reader.cancel().catch(() => {});
+    signal.removeEventListener('abort', onAbort);
+    if (!completed) await cancelReader();
     reader.releaseLock();
   }
   const result = new Uint8Array(total);
@@ -103,9 +132,11 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
     return Response.json({ detail: 'Admin route is not allowed.' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });
   }
 
+  const requestSignal = AbortSignal.any([request.signal, AbortSignal.timeout(upstreamTimeoutMs)]);
+
   let body: ArrayBuffer | undefined;
   if (!['GET', 'HEAD'].includes(request.method)) {
-    const bodyResult = await readBoundedBody(request, maxRequestBodyBytes);
+    const bodyResult = await readBoundedBody(request, maxRequestBodyBytes, requestSignal);
     if (!bodyResult.ok) return bodyResult.response;
     body = bodyResult.body;
   }
@@ -127,7 +158,7 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
       headers,
       body,
       cache: 'no-store',
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(upstreamTimeoutMs)]),
+      signal: requestSignal,
       redirect: 'manual',
     });
   } catch (error) {

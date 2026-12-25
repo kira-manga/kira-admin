@@ -115,6 +115,18 @@ export function SourcesView({ onSessionExpired }: { onSessionExpired?: () => voi
   const locked = busy || pendingPublish !== null || pendingMode !== null;
   const backgroundLocked = locked || editor !== null;
 
+  useEffect(() => {
+    if (!editor) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !locked && !owner.isLocked()) {
+        event.preventDefault();
+        setEditor(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editor, locked, owner]);
+
   function beginAction() {
     const ticket = owner.acquire();
     if (!ticket) return null;
@@ -353,11 +365,12 @@ export function SourcesView({ onSessionExpired }: { onSessionExpired?: () => voi
     setEditor({ ...editor, content, validation: null });
   }
 
-  function updateTopLevel(field: string, value: string | number) {
+  function updateTopLevel(field: string, value: string | number | undefined) {
     if (!editor || owner.isLocked()) return;
     try {
       const parsed = JSON.parse(editor.content) as Record<string, unknown>;
-      parsed[field] = value;
+      if (value === undefined) delete parsed[field];
+      else parsed[field] = value;
       setEditor({ ...editor, content: JSON.stringify(parsed, null, 2), validation: null });
     } catch {
       setError('Fix the JSON syntax before using the guided fields.');
@@ -407,7 +420,7 @@ export function SourcesView({ onSessionExpired }: { onSessionExpired?: () => voi
         </div>
       </section>
 
-      {editor ? <div className="editor-layer"><section className="source-editor">
+      {editor ? <div className="editor-layer" role="dialog" aria-modal="true" aria-label="Source draft editor"><section className="source-editor">
         <header><div><span>SERVER DRAFT · {editor.etag}</span><h2>{editor.target.displayName}</h2></div><div><Button onClick={saveDraft} disabled={locked}>Save draft</Button><Button onClick={validateDraft} disabled={locked}>Validate</Button><Button onClick={finalizeDraft} disabled={locked}>Create revision</Button><Button tone="primary" onClick={preparePublish} disabled={locked}>Quick publish</Button><button className="editor-close" type="button" onClick={closeEditor} disabled={locked} aria-label="Close editor"><Icon name="close" /></button></div></header>
         {message ? <div className="notice notice-success">{message}</div> : null}
         {error ? <div className="notice notice-error">{error}</div> : null}
@@ -416,7 +429,15 @@ export function SourcesView({ onSessionExpired }: { onSessionExpired?: () => voi
             <Field label="Display name"><Input value={readTopLevel(editor.content, 'displayName')} disabled={locked} onChange={(event) => updateTopLevel('displayName', event.target.value)} /></Field>
             <Field label="Base URL"><Input value={readTopLevel(editor.content, 'baseUrl')} disabled={locked} onChange={(event) => updateTopLevel('baseUrl', event.target.value)} /></Field>
             <Field label="Language"><Input value={readTopLevel(editor.content, 'language')} disabled={locked} onChange={(event) => updateTopLevel('language', event.target.value)} /></Field>
-            <Field label="Source revision"><Input type="number" min="1" value={readTopLevel(editor.content, 'sourceRevision')} disabled={locked} onChange={(event) => updateTopLevel('sourceRevision', Number(event.target.value))} /></Field>
+            <Field label="Source revision"><Input type="number" min="1" value={readTopLevel(editor.content, 'sourceRevision')} disabled={locked} onChange={(event) => {
+              const raw = event.target.value.trim();
+              if (!raw) {
+                updateTopLevel('sourceRevision', undefined);
+                return;
+              }
+              const parsed = Number(raw);
+              if (Number.isInteger(parsed) && parsed >= 1) updateTopLevel('sourceRevision', parsed);
+            }} /></Field>
             <div className="contract-card"><strong>Backend vocabulary</strong><small>{capabilities.transforms.length} transforms · {capabilities.paginationStrategies.length} pagination strategies</small><small>Max draft {Math.round(capabilities.editorDraftMaxBytes / 1024)} KiB · {capabilities.publicEnginePolicy}</small></div>
             <Field label="Preview operation"><select className="input" value={previewOperation} disabled={locked} onChange={(event) => { if (!owner.isLocked()) setPreviewOperation(event.target.value as PreviewOperation); }}><option value="home">Home</option><option value="featured">Featured</option><option value="search">Search</option></select></Field>
             {previewOperation === 'search' ? <Field label="Search query"><Input value={previewQuery} maxLength={500} disabled={locked} onChange={(event) => { if (!owner.isLocked()) setPreviewQuery(event.target.value); }} /></Field> : null}
@@ -425,7 +446,7 @@ export function SourcesView({ onSessionExpired }: { onSessionExpired?: () => voi
             <Button onClick={previewDraft} disabled={locked || !previewFixture}>Run shared-engine preview</Button>{previewOutput ? <pre className="preview-output">{previewOutput}</pre> : null}
           </aside>
           <main><div className="code-heading"><div><span>RAW SOURCE JSON</span><small>{new TextEncoder().encode(editor.content).length.toLocaleString()} bytes</small></div></div><Textarea className="source-code" spellCheck={false} value={editor.content} disabled={locked} onChange={(event) => updateContent(event.target.value)} />
-            {editor.validation ? <div className={`validation-panel ${editor.validation.valid ? 'valid' : 'invalid'}`}><strong>{editor.validation.valid ? 'Validation passed' : `${editor.validation.errors.length} blocking issue(s)`}</strong>{[...editor.validation.errors, ...editor.validation.warnings].map((finding) => <p key={`${finding.code}-${finding.path}`}><code>{finding.code}</code> {finding.path}: {finding.message}</p>)}</div> : null}
+            {editor.validation ? <div className={`validation-panel ${editor.validation.valid ? 'valid' : 'invalid'}`}><strong>{editor.validation.valid ? 'Validation passed' : `${editor.validation.errors.length} blocking issue(s)`}</strong>{[...editor.validation.errors, ...editor.validation.warnings].map((finding, index) => <p key={`${finding.code}-${finding.path}-${index}`}><code>{finding.code}</code> {finding.path}: {finding.message}</p>)}</div> : null}
           </main>
         </div>
       </section></div> : null}
