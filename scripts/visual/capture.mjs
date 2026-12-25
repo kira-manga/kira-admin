@@ -47,6 +47,13 @@ async function waitUntil(page, predicate, timeoutMs = 15_000, label = 'condition
 }
 
 async function waitForImages(page) {
+  await page.evaluate(() => {
+    for (const img of document.images) {
+      if (img.loading === 'lazy') {
+        img.loading = 'eager';
+      }
+    }
+  });
   await waitUntil(page, () => [...document.images].every((img) => img.complete), 15_000, 'images to load');
 }
 
