@@ -146,6 +146,16 @@ describe('stateless authenticated G/P envelopes', () => {
     expect(() => readAdminSession(headers)).toThrow('Not signed in');
   });
 
+  it('ignores empty or trailing semicolon segments in Cookie headers while still rejecting malformed admin cookies', () => {
+    const session = createSessionFixture();
+    const headers = signedRequestHeaders(session);
+    headers.set('cookie', `; ${session.name}=${session.value}; ; other=1; `);
+    expect(readAdminSession(headers).token).toBe(session.token);
+    expect(captureSessionCookies(new Headers({ Cookie: '; ;' })).identities).toEqual([]);
+    headers.set('cookie', `${session.name}=${session.value}; kira_admin_session_bad`);
+    expect(() => captureSessionCookies(headers)).toThrow('Invalid request cookies');
+  });
+
   it('never refreshes lifetime on delivery and never falls back from an expired G/P', () => {
     const first = createSessionFixture();
     const oldProof = proofFor(first);

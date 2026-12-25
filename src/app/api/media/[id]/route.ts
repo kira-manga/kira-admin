@@ -36,12 +36,22 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     void upstream.body?.cancel().catch(() => {});
     return Response.json({ detail: 'Unexpected media redirect.' }, { status: 502, headers: { 'Cache-Control': 'no-store' } });
   }
-  if (upstream.status === 200) {
-    const mediaType = upstream.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() ?? '';
-    if (!allowedMediaTypes.has(mediaType)) {
-      void upstream.body?.cancel().catch(() => {});
-      return Response.json({ detail: 'Unsupported media content type.' }, { status: 502, headers: { 'Cache-Control': 'no-store' } });
-    }
+  if (upstream.status !== 200) {
+    void upstream.body?.cancel().catch(() => {});
+    const status = upstream.status === 401 || upstream.status === 403 || upstream.status === 404 ? upstream.status : 502;
+    const detail = status === 401
+      ? 'Media access was not authorized.'
+      : status === 403
+        ? 'Media access was denied.'
+        : status === 404
+          ? 'Media not found.'
+          : 'Media is temporarily unavailable.';
+    return Response.json({ detail }, { status, headers: { 'Cache-Control': 'no-store, no-transform' } });
+  }
+  const mediaType = upstream.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() ?? '';
+  if (!allowedMediaTypes.has(mediaType)) {
+    void upstream.body?.cancel().catch(() => {});
+    return Response.json({ detail: 'Unsupported media content type.' }, { status: 502, headers: { 'Cache-Control': 'no-store' } });
   }
   const headers = new Headers();
   for (const name of ['content-type', 'content-length', 'etag', 'cache-control']) {

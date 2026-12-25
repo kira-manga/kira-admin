@@ -1,6 +1,6 @@
 'use client';
 
-import { ReactNode, useState } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 
 import type { AdminSession, NavView } from '@/lib/types';
 import { Icon, type IconName } from './icons';
@@ -18,7 +18,21 @@ const navigation: Array<{ id: NavView; label: string; detail: string; icon: Icon
 
 export function AdminShell({ session, view, onView, onLogout, children }: { session: AdminSession; view: NavView; onView: (view: NavView) => void; onLogout: () => void; children: ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   const current = navigation.find((item) => item.id === view) ?? navigation[0];
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setMobileOpen(false);
+        menuButtonRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileOpen]);
 
   return (
     <div className="admin-shell">
@@ -40,10 +54,10 @@ export function AdminShell({ session, view, onView, onLogout, children }: { sess
           <button type="button" onClick={onLogout} title="Sign out" aria-label="Sign out"><Icon name="logout" /></button>
         </div>
       </aside>
-      {mobileOpen ? <button className="sidebar-scrim" type="button" onClick={() => setMobileOpen(false)} aria-label="Close navigation" /> : null}
+      {mobileOpen ? <button className="sidebar-scrim" type="button" tabIndex={-1} onClick={() => setMobileOpen(false)} aria-label="Close navigation" /> : null}
       <main className="workspace">
         <header className="topbar">
-          <button className="menu-button" type="button" onClick={() => setMobileOpen(true)} aria-label="Open navigation"><Icon name="menu" /></button>
+          <button ref={menuButtonRef} className="menu-button" type="button" onClick={() => setMobileOpen(true)} aria-label="Open navigation" aria-expanded={mobileOpen}><Icon name="menu" /></button>
           <div><span>{current.detail}</span><h1>{current.label}</h1></div>
           <a href="/api/catalog/manifest" target="_blank" rel="noopener noreferrer" aria-label="View live catalog"><span>View live catalog</span> <Icon name="arrow" /></a>
         </header>

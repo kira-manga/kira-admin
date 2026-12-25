@@ -7,6 +7,7 @@ import { apiFetch, apiFetchWithMeta, sourceApprovalInit } from '@/lib/client-api
 import { editorDraftSnapshot, finalizeEditorDraft, prepareDraftPublish, publishSavedEditorDraft, saveAndAdoptEditorDraft, validateEditorDraft, type DraftEditorAction, type PreparedDraftPublish, type SourceDraftEditorSnapshot } from '@/lib/source-draft-publish';
 import type { StepUpApproval } from '@/lib/step-up-contract';
 import type { SourceCapabilities, SourceDraft, SourceHead, SourceOperationalMode, SourceOperationalModeResult, SourceRevision, ValidationResult } from '@/lib/types';
+import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { Icon } from './icons';
 import { StepUpDialog } from './step-up-dialog';
 import { Button, EmptyState, Field, Input, Spinner, StatusBadge, Textarea, formatDate } from './ui';
@@ -44,6 +45,17 @@ export function SourcesView({ onSessionExpired }: { onSessionExpired?: () => voi
   const [previewQuery, setPreviewQuery] = useState('');
   const [previewPage, setPreviewPage] = useState(1);
   const owner = useActionOwner();
+  const editorDialogRef = useRef<HTMLDivElement>(null);
+
+  useDialogFocusTrap(editorDialogRef, editor !== null);
+
+  const resetPreview = useCallback(() => {
+    setPreviewFixture('');
+    setPreviewOutput('');
+    setPreviewOperation('home');
+    setPreviewQuery('');
+    setPreviewPage(1);
+  }, []);
 
   const requestHistory = useCallback((api: string, beforeRevision: string | null = null) => {
     const request = { api, beforeRevision };
@@ -101,6 +113,7 @@ export function SourcesView({ onSessionExpired }: { onSessionExpired?: () => voi
   }, [historyRequest, owner]);
 
   const selected = sources?.find((source) => source.api === selectedApi) ?? null;
+  const selectedAuthorable = selected !== null && capabilities !== null && capabilities.authorableEngines.includes(selected.engine);
   const currentHistory = historyRequest?.api === selectedApi && historyWindow?.request === historyRequest ? historyWindow : null;
   const historyLoading = selected !== null && currentHistory === null;
   const filtered = useMemo(() => {
@@ -120,12 +133,13 @@ export function SourcesView({ onSessionExpired }: { onSessionExpired?: () => voi
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !locked && !owner.isLocked()) {
         event.preventDefault();
+        resetPreview();
         setEditor(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editor, locked, owner]);
+  }, [editor, locked, owner, resetPreview]);
 
   function beginAction() {
     const ticket = owner.acquire();
@@ -158,7 +172,7 @@ export function SourcesView({ onSessionExpired }: { onSessionExpired?: () => voi
   }
 
   async function openEditor(from?: RevisionTarget) {
-    if (!selected || editor || historyRequestRef.current?.api !== selected.api) return;
+    if (!selected || !selectedAuthorable || editor || historyRequestRef.current?.api !== selected.api) return;
     if (from && (historyRequestRef.current !== from.request || from.request.api !== selected.api)) return;
     const target = { api: from?.request.api ?? selected.api, displayName: selected.displayName };
     const ticket = beginAction();
@@ -170,6 +184,7 @@ export function SourcesView({ onSessionExpired }: { onSessionExpired?: () => voi
       });
       if (!result.etag) throw new Error('The backend did not return the required draft ETag.');
       if (!ticket.isCurrent()) return;
+      resetPreview();
       setEditor({ ...editorDraftSnapshot(result.data, result.etag), target, validation: null });
     } catch (caught) {
       if (ticket.isCurrent()) setError(caught instanceof Error ? caught.message : 'Could not open editor.');
@@ -357,7 +372,10 @@ export function SourcesView({ onSessionExpired }: { onSessionExpired?: () => voi
   }
 
   function closeEditor() {
-    if (!owner.isLocked()) setEditor(null);
+    if (!owner.isLocked()) {
+      resetPreview();
+      setEditor(null);
+    }
   }
 
   function updateContent(content: string) {
@@ -368,20 +386,25 @@ export function SourcesView({ onSessionExpired }: { onSessionExpired?: () => voi
   function updateTopLevel(field: string, value: string | number | undefined) {
     if (!editor || owner.isLocked()) return;
     try {
-      const parsed = JSON.parse(editor.content) as Record<string, unknown>;
+      const parsed: unknown = JSON.parse(editor.content);
+      if (!isJsonObject(parsed)) {
+        setError('Source JSON root must be a JSON object before using the guided fields.');
+        return;
+      }
       if (value === undefined) delete parsed[field];
       else parsed[field] = value;
+      setError('');
       setEditor({ ...editor, content: JSON.stringify(parsed, null, 2), validation: null });
     } catch {
       setError('Fix the JSON syntax before using the guided fields.');
     }
   }
 
-  if (!sources || !capabilities) return error ? <div className="notice notice-error">{error}</div> : <Spinner label="Loading source catalog" />;
+  if (!sources || !capabilities) return error ? <div className="notice notice-error" role="alert">{error}</div> : <Spinner label="Loading source catalog" />;
 
   return (
     <div className="view-stack source-studio">
-      <section className="view-heading"><div><span className="eyebrow"><Icon name="sources" /> SOURCE CONTROL</span><h2>Catalog sources</h2><p>Edit generic source definitions with server-side drafts. Bundled and legacy engines are visible as history only and cannot be published through this studio.</p></div><Button icon="edit" tone="primary" onClick={() => void openEditor()} disabled={!selected || backgroundLocked}>Edit selected source</Button></section>
+      <section className="view-heading"><div><span className="eyebrow"><Icon name="sources" /> SOURCE CONTROL</span><h2>Catalog sources</h2><p>Edit generic source definitions with server-side drafts. Bundled and legacy engines are visible as history only and cannot be published through this studio.</p></div><Button icon="edit" tone="primary" onClick={() => void openEditor()} disabled={!selectedAuthorable || backgroundLocked}>Edit selected source</Button></section>
       <section className="source-kpis">
         <div><small>Enabled</small><strong>{counts.enabled}</strong><span>available to apps</span></div>
         <div><small>Maintenance</small><strong>{counts.maintenance}</strong><span>visible, requests blocked</span></div>
@@ -389,7 +412,7 @@ export function SourcesView({ onSessionExpired }: { onSessionExpired?: () => voi
         <div><small>Contract</small><strong>v{capabilities.sourceSchemaVersion}</strong><span>{capabilities.canonicalization}</span></div>
       </section>
       {!editor && message ? <div className="notice notice-success">{message}</div> : null}
-      {!editor && error ? <div className="notice notice-error">{error}</div> : null}
+      {!editor && error ? <div className="notice notice-error" role="alert">{error}</div> : null}
       <section className="manager-grid">
         <div className="panel manager-list">
           <div className="source-search"><Input value={query} disabled={backgroundLocked} onChange={(event) => { if (!editor && !owner.isLocked()) setQuery(event.target.value); }} placeholder="Search source, language, status…" /></div>
@@ -399,9 +422,9 @@ export function SourcesView({ onSessionExpired }: { onSessionExpired?: () => voi
         </div>
         <div className="panel manager-detail">
           {selected ? <><div className="detail-hero"><div><span className="eyebrow">{selected.engine.toUpperCase()} ENGINE</span><h3>{selected.displayName}</h3><p>{selected.baseUrl}</p></div><StatusBadge status={selected.operationalMode ? modeLabel(selected.operationalMode) : selected.status} /></div>
-            <div className="operational-control"><div><span>APP AVAILABILITY</span><strong>Operational mode</strong><small>Publishes one signed catalog update. Foreground apps revalidate immediately and poll while active.</small></div>{selected.operationalMode ? <div className="mode-switch" role="radiogroup" aria-label={`Operational mode for ${selected.displayName}`}>{OPERATIONAL_MODES.map((mode) => <button type="button" role="radio" aria-checked={selected.operationalMode === mode} className={`mode-${mode}${selected.operationalMode === mode ? ' active' : ''}`} disabled={backgroundLocked || selected.operationalMode === mode} onClick={() => prepareOperationalMode(mode)} key={mode}>{modeLabel(mode)}</button>)}</div> : <span className="mode-unavailable">Managed through the advanced lifecycle workflow</span>}</div>
+            <div className="operational-control"><div><span>APP AVAILABILITY</span><strong>Operational mode</strong><small>Publishes one signed catalog update. Foreground apps revalidate immediately and poll while active.</small></div>{selected.operationalMode ? <div className="mode-switch" role="radiogroup" aria-label={`Operational mode for ${selected.displayName}`}>{OPERATIONAL_MODES.map((mode) => <button type="button" role="radio" aria-checked={selected.operationalMode === mode} className={`mode-${mode}${selected.operationalMode === mode ? ' active' : ''}`} disabled={backgroundLocked} onClick={() => { if (selected.operationalMode !== mode) prepareOperationalMode(mode); }} key={mode}>{modeLabel(mode)}</button>)}</div> : <span className="mode-unavailable">Managed through the advanced lifecycle workflow</span>}</div>
             <div className="detail-meta"><div><span>PUBLISHED REVISION</span><strong>{selected.currentPublishedRevisionNumber ?? '—'}</strong></div><div><span>LATEST REVISION</span><strong>{selected.latestRevisionNumber ?? '—'}</strong></div><div><span>UPDATED</span><strong>{formatDate(selected.updatedAt)}</strong></div></div>
-            <div className="revision-heading"><div><span className="eyebrow">IMMUTABLE HISTORY</span><h4>Source revisions</h4></div><Button icon="edit" onClick={() => void openEditor()} disabled={backgroundLocked}>Open editor</Button></div>
+            <div className="revision-heading"><div><span className="eyebrow">IMMUTABLE HISTORY</span><h4>Source revisions</h4></div><Button icon="edit" onClick={() => void openEditor()} disabled={!selectedAuthorable || backgroundLocked}>Open editor</Button></div>
             <nav className="detail-actions" aria-label="Source revision history">
               <Button onClick={olderHistory} disabled={backgroundLocked || currentHistory?.status !== 'ready' || !currentHistory.nextBefore}>Older</Button>
               <Button onClick={latestHistory} disabled={backgroundLocked || !historyRequest || historyRequest.beforeRevision === null}>Latest</Button>
@@ -413,17 +436,17 @@ export function SourcesView({ onSessionExpired }: { onSessionExpired?: () => voi
                 <article className={revision.status === 'published' ? 'current' : ''} key={revision.revisionNumber}>
                   <span className="revision-number">r{revision.revisionNumber}</span>
                   <div><strong>{revision.status}</strong><small>{revision.checksum.slice(0, 16)}…</small><p>{formatDate(revision.createdAt)}</p></div>
-                  <div className="revision-actions"><StatusBadge status={revision.valid === false ? 'invalid' : revision.status} />{revision.status === 'draft' ? <Button type="button" onClick={() => void openEditor({ request: currentHistory.request, revisionNumber: revision.revisionNumber })} disabled={backgroundLocked}>Open draft</Button> : null}</div>
+                  <div className="revision-actions"><StatusBadge status={revision.valid === false ? 'invalid' : revision.status} />{revision.status === 'draft' ? <Button type="button" onClick={() => void openEditor({ request: currentHistory.request, revisionNumber: revision.revisionNumber })} disabled={!selectedAuthorable || backgroundLocked}>Open draft</Button> : null}</div>
                 </article>
               )) : <EmptyState icon="history" title="No source revisions" copy={historyRequest?.beforeRevision ? 'There are no revisions before this window. Return to Latest to see recent history.' : 'This source has no immutable revisions yet.'} /> : null}
             </div></> : <EmptyState icon="sources" title="Select a source" copy="Choose a catalog source to inspect its immutable history." />}
         </div>
       </section>
 
-      {editor ? <div className="editor-layer" role="dialog" aria-modal="true" aria-label="Source draft editor"><section className="source-editor">
+      {editor ? <div ref={editorDialogRef} className="editor-layer" role="dialog" aria-modal="true" aria-label="Source draft editor"><section className="source-editor">
         <header><div><span>SERVER DRAFT · {editor.etag}</span><h2>{editor.target.displayName}</h2></div><div><Button onClick={saveDraft} disabled={locked}>Save draft</Button><Button onClick={validateDraft} disabled={locked}>Validate</Button><Button onClick={finalizeDraft} disabled={locked}>Create revision</Button><Button tone="primary" onClick={preparePublish} disabled={locked}>Quick publish</Button><button className="editor-close" type="button" onClick={closeEditor} disabled={locked} aria-label="Close editor"><Icon name="close" /></button></div></header>
         {message ? <div className="notice notice-success">{message}</div> : null}
-        {error ? <div className="notice notice-error">{error}</div> : null}
+        {error ? <div className="notice notice-error" role="alert">{error}</div> : null}
         <div className="source-editor-grid">
           <aside><h3>Guided fields</h3><p>These edit the same JSON shown on the right.</p>
             <Field label="Display name"><Input value={readTopLevel(editor.content, 'displayName')} disabled={locked} onChange={(event) => updateTopLevel('displayName', event.target.value)} /></Field>
@@ -445,9 +468,9 @@ export function SourcesView({ onSessionExpired }: { onSessionExpired?: () => voi
             <Field label={`${previewOperation} response fixture`} hint="Paste a saved HTML/JSON response. Preview never performs server-side network access."><Textarea value={previewFixture} disabled={locked} onChange={(event) => { if (!owner.isLocked()) setPreviewFixture(event.target.value); }} /></Field>
             <Button onClick={previewDraft} disabled={locked || !previewFixture}>Run shared-engine preview</Button>{previewOutput ? <pre className="preview-output">{previewOutput}</pre> : null}
           </aside>
-          <main><div className="code-heading"><div><span>RAW SOURCE JSON</span><small>{new TextEncoder().encode(editor.content).length.toLocaleString()} bytes</small></div></div><Textarea className="source-code" spellCheck={false} value={editor.content} disabled={locked} onChange={(event) => updateContent(event.target.value)} />
+          <div className="source-editor-main"><div className="code-heading"><div><span>RAW SOURCE JSON</span><small>{new TextEncoder().encode(editor.content).length.toLocaleString()} bytes</small></div></div><Textarea className="source-code" spellCheck={false} value={editor.content} disabled={locked} onChange={(event) => updateContent(event.target.value)} />
             {editor.validation ? <div className={`validation-panel ${editor.validation.valid ? 'valid' : 'invalid'}`}><strong>{editor.validation.valid ? 'Validation passed' : `${editor.validation.errors.length} blocking issue(s)`}</strong>{[...editor.validation.errors, ...editor.validation.warnings].map((finding, index) => <p key={`${finding.code}-${finding.path}-${index}`}><code>{finding.code}</code> {finding.path}: {finding.message}</p>)}</div> : null}
-          </main>
+          </div>
         </div>
       </section></div> : null}
       {pendingPublish ? <StepUpDialog action={`publishing ${pendingPublish.api}`} onCancel={cancelPublish} onApproved={publishDraft} onSessionExpired={onSessionExpired} /> : null}
@@ -463,6 +486,14 @@ function modeLabel(mode: SourceOperationalMode) {
   return mode[0].toUpperCase() + mode.slice(1);
 }
 
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function readTopLevel(content: string, key: string): string {
-  try { return String((JSON.parse(content) as Record<string, unknown>)[key] ?? ''); } catch { return ''; }
+  try {
+    const parsed: unknown = JSON.parse(content);
+    if (!isJsonObject(parsed)) return '';
+    return String(parsed[key] ?? '');
+  } catch { return ''; }
 }

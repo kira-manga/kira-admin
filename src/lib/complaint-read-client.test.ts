@@ -172,4 +172,11 @@ describe('same-origin complaint detail client', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('maps local session expiry (ApiError 401) to SESSION_EXPIRED instead of NETWORK', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 7_200_000);
+    await refusal('SESSION_EXPIRED', fetchComplaintAdminDetail(request()));
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

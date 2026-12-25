@@ -95,7 +95,7 @@ describe('real history BFF response boundary', () => {
     expect(await response.text()).toBe(rawHistory);
     expect(Object.fromEntries(response.headers)).toEqual({
       'content-type': 'application/json', etag: '"fixture-etag"', 'cache-control': 'no-store',
-      'x-kira-history-next-before': '14',
+      'x-content-type-options': 'nosniff', 'x-kira-history-next-before': '14',
     });
     expect(fetchMock).toHaveBeenCalledOnce();
     const [url, init] = fetchMock.mock.calls[0];

@@ -29,7 +29,8 @@ import zipfile
 import image_release as release
 
 SHA, CONSUMER_SHA, MAIN_SHA, TREE = (digit * 40 for digit in '1234')
-IMAGE = 'sha256:' + 'a' * 64
+CONFIG_RAW = release.canonical({'os': 'linux', 'architecture': 'amd64', 'rootfs': {'type': 'layers', 'diff_ids': []}})
+IMAGE = 'sha256:' + release.digest(CONFIG_RAW)
 NOW = dt.datetime(2026, 9, 9, 12, tzinfo=dt.timezone.utc).timestamp()
 
 
@@ -54,13 +55,29 @@ def zip_bytes(entries):
     return output.getvalue()
 
 
-def tar_bytes(name, content):
+def tar_entries(entries):
     output = io.BytesIO()
     with tarfile.open(fileobj=output, mode='w') as bundle:
-        info = tarfile.TarInfo(name)
-        info.size = len(content)
-        bundle.addfile(info, io.BytesIO(content))
+        for name, content in entries:
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            bundle.addfile(info, io.BytesIO(content))
     return output.getvalue()
+
+
+def tar_bytes(name, content):
+    return tar_entries([(name, content)])
+
+
+def smoke_headers():
+    return {
+        'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; object-src 'none'",
+        'X-Content-Type-Options': 'nosniff',
+        'X-Frame-Options': 'DENY',
+        'Referrer-Policy': 'no-referrer',
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Resource-Policy': 'same-origin',
+    }
 
 
 def scan_report():
@@ -126,7 +143,8 @@ class Fixture:
                'head_branch': self.ctx['ref'][11:], 'event': 'workflow_dispatch',
                'status': 'in_progress', 'conclusion': None}
         self.scan = scan_report()
-        self.plain = tar_bytes('fixture.txt', b'NOT a Docker image; archive-integrity fixture only.\n')
+        docker_manifest = release.canonical([{'Config': IMAGE[7:] + '.json', 'RepoTags': ['kira-admin:' + SHA], 'Layers': []}])
+        self.plain = tar_entries([('manifest.json', docker_manifest), (IMAGE[7:] + '.json', CONFIG_RAW)])
         compressed = release.gzip.compress(self.plain, mtime=0)
         raw_scan = release.canonical(self.scan)
         self.receipt = {
@@ -698,11 +716,13 @@ class ArchiveAndScanTests(OfflineCase):
     def test_containerd_oci_manifest_id_resolves_verified_config_id_for_grype(self):
         config_raw = release.canonical({'os': 'linux', 'architecture': 'amd64', 'rootfs': {'type': 'layers', 'diff_ids': []}})
         config_id = 'sha256:' + release.digest(config_raw)
+        layer_raw = b'synthetic-layer-tar-bytes'
+        layer_id = 'sha256:' + release.digest(layer_raw)
         oci_manifest = release.canonical({
             'schemaVersion': 2,
             'mediaType': 'application/vnd.oci.image.manifest.v1+json',
             'config': {'mediaType': 'application/vnd.oci.image.config.v1+json', 'digest': config_id, 'size': len(config_raw)},
-            'layers': [],
+            'layers': [{'mediaType': 'application/vnd.oci.image.layer.v1.tar', 'digest': layer_id, 'size': len(layer_raw)}],
         })
         manifest_id = 'sha256:' + release.digest(oci_manifest)
         index_raw = release.canonical({
@@ -710,19 +730,20 @@ class ArchiveAndScanTests(OfflineCase):
             'mediaType': 'application/vnd.oci.image.index.v1+json',
             'manifests': [{'mediaType': 'application/vnd.oci.image.manifest.v1+json', 'digest': manifest_id, 'size': len(oci_manifest)}],
         })
-        docker_manifest = release.canonical([{'Config': 'blobs/sha256/' + config_id[7:], 'RepoTags': ['kira-admin:' + SHA], 'Layers': []}])
+        docker_manifest = release.canonical([{
+            'Config': 'blobs/sha256/' + config_id[7:],
+            'RepoTags': ['kira-admin:' + SHA],
+            'Layers': ['./blobs/sha256/' + layer_id[7:]],
+        }])
         archive = self.tmp / 'oci-image.tar'
-        with tarfile.open(archive, 'w') as bundle:
-            for name, content in (
-                ('oci-layout', b'{"imageLayoutVersion":"1.0.0"}'),
-                ('index.json', index_raw),
-                ('manifest.json', docker_manifest),
-                ('blobs/sha256/' + manifest_id[7:], oci_manifest),
-                ('blobs/sha256/' + config_id[7:], config_raw),
-            ):
-                info = tarfile.TarInfo(name)
-                info.size = len(content)
-                bundle.addfile(info, io.BytesIO(content))
+        archive.write_bytes(tar_entries([
+            ('oci-layout', b'{"imageLayoutVersion":"1.0.0"}'),
+            ('index.json', index_raw),
+            ('manifest.json', docker_manifest),
+            ('blobs/sha256/' + manifest_id[7:], oci_manifest),
+            ('blobs/sha256/' + config_id[7:], config_raw),
+            ('blobs/sha256/' + layer_id[7:], layer_raw),
+        ]))
         self.assertEqual(release.archive_scan_target(archive, manifest_id), config_id)
         self.assertEqual(release.archive_scan_target(archive, config_id), config_id)
         report = scan_report()
@@ -730,6 +751,107 @@ class ArchiveAndScanTests(OfflineCase):
         self.assertTrue(release.validate_scan(report, release.archive_scan_target(archive, manifest_id))['valid'])
         with self.assertRaises(release.Refused):
             release.archive_scan_target(archive, 'sha256:' + 'f' * 64)
+
+    def test_archive_scan_target_rejects_missing_manifest_duplicates_bad_index_size_and_layer_mismatch(self):
+        config_raw = release.canonical({'os': 'linux', 'architecture': 'amd64'})
+        config_id = 'sha256:' + release.digest(config_raw)
+        layer_a = 'sha256:' + '1' * 64
+        layer_b = 'sha256:' + '2' * 64
+        oci_manifest = release.canonical({
+            'schemaVersion': 2,
+            'config': {'digest': config_id, 'size': len(config_raw)},
+            'layers': [{'digest': layer_a, 'size': 10}],
+        })
+        manifest_id = 'sha256:' + release.digest(oci_manifest)
+        good_index = release.canonical({
+            'schemaVersion': 2,
+            'manifests': [{'digest': manifest_id, 'size': len(oci_manifest)}],
+        })
+        good_docker_manifest = release.canonical([{'Config': 'blobs/sha256/' + config_id[7:], 'Layers': ['blobs/sha256/' + layer_a[7:]]}])
+
+        # 1. Missing manifest.json fails closed (never falls back to expected).
+        no_manifest = self.tmp / 'no-manifest.tar'
+        no_manifest.write_bytes(tar_bytes('fixture.txt', b'no manifest'))
+        with self.assertRaisesRegex(release.Refused, 'missing image manifest'):
+            release.archive_scan_target(no_manifest, config_id)
+
+        # 2. Duplicate normalized tar member names are rejected.
+        dup_tar = self.tmp / 'dup.tar'
+        dup_tar.write_bytes(tar_entries([
+            ('manifest.json', good_docker_manifest),
+            ('./manifest.json', good_docker_manifest),
+            ('blobs/sha256/' + config_id[7:], config_raw),
+        ]))
+        with self.assertRaisesRegex(release.Refused, 'duplicate archive member'):
+            release.archive_scan_target(dup_tar, config_id)
+
+        # 3. Non-dict index.json fails with Refused (never AttributeError).
+        bad_index = self.tmp / 'bad-index.tar'
+        bad_index.write_bytes(tar_entries([
+            ('oci-layout', b'{"imageLayoutVersion":"1.0.0"}'),
+            ('index.json', b'[]'),
+            ('manifest.json', good_docker_manifest),
+            ('blobs/sha256/' + config_id[7:], config_raw),
+        ]))
+        with self.assertRaisesRegex(release.Refused, 'unexpected OCI index'):
+            release.archive_scan_target(bad_index, manifest_id)
+
+        # 4. Mismatched manifests[0].size is rejected.
+        bad_size_index = release.canonical({
+            'schemaVersion': 2,
+            'manifests': [{'digest': manifest_id, 'size': len(oci_manifest) + 1}],
+        })
+        bad_size = self.tmp / 'bad-size.tar'
+        bad_size.write_bytes(tar_entries([
+            ('oci-layout', b'{"imageLayoutVersion":"1.0.0"}'),
+            ('index.json', bad_size_index),
+            ('manifest.json', good_docker_manifest),
+            ('blobs/sha256/' + manifest_id[7:], oci_manifest),
+            ('blobs/sha256/' + config_id[7:], config_raw),
+        ]))
+        with self.assertRaisesRegex(release.Refused, 'OCI manifest digest or size mismatch'):
+            release.archive_scan_target(bad_size, manifest_id)
+
+        # 5. Mismatched layer digests between manifest.json and OCI manifest are rejected.
+        bad_layers_manifest = release.canonical([{'Config': 'blobs/sha256/' + config_id[7:], 'Layers': ['blobs/sha256/' + layer_b[7:]]}])
+        bad_layers = self.tmp / 'bad-layers.tar'
+        bad_layers.write_bytes(tar_entries([
+            ('oci-layout', b'{"imageLayoutVersion":"1.0.0"}'),
+            ('index.json', good_index),
+            ('manifest.json', bad_layers_manifest),
+            ('blobs/sha256/' + manifest_id[7:], oci_manifest),
+            ('blobs/sha256/' + config_id[7:], config_raw),
+        ]))
+        with self.assertRaisesRegex(release.Refused, 'OCI layer descriptor mismatch'):
+            release.archive_scan_target(bad_layers, manifest_id)
+
+        # 6. Nested OCI index verifies inner.size as well.
+        outer_index_bad_inner = release.canonical({
+            'schemaVersion': 2,
+            'manifests': [{'digest': manifest_id, 'size': len(oci_manifest) + 5}],
+        })
+        outer_id = 'sha256:' + release.digest(outer_index_bad_inner)
+        top_index = release.canonical({
+            'schemaVersion': 2,
+            'manifests': [{'digest': outer_id, 'size': len(outer_index_bad_inner)}],
+        })
+        bad_inner = self.tmp / 'bad-inner.tar'
+        bad_inner.write_bytes(tar_entries([
+            ('oci-layout', b'{"imageLayoutVersion":"1.0.0"}'),
+            ('index.json', top_index),
+            ('manifest.json', good_docker_manifest),
+            ('blobs/sha256/' + outer_id[7:], outer_index_bad_inner),
+            ('blobs/sha256/' + manifest_id[7:], oci_manifest),
+            ('blobs/sha256/' + config_id[7:], config_raw),
+        ]))
+        with self.assertRaisesRegex(release.Refused, 'OCI inner manifest digest or size mismatch'):
+            release.archive_scan_target(bad_inner, outer_id)
+
+        # 7. Archives exceeding 4,096 tar entries are rejected incrementally.
+        too_many = self.tmp / 'too-many.tar'
+        too_many.write_bytes(tar_entries([(f'e{i}', b'x') for i in range(4097)]))
+        with self.assertRaisesRegex(release.Refused, 'archive exceeds entry limit'):
+            release.archive_scan_target(too_many, config_id)
 
 
 class ApiTests(OfflineCase):
@@ -882,6 +1004,7 @@ class SmokeProbeTests(OfflineCase):
     def test_url_and_representative_bare_os_probe_failures_retry_until_200(self):
         response = io.BytesIO()
         response.status = 200
+        response.headers = smoke_headers()
         with self.probe_fixture() as (image, sleeps, _alarms):
             # Representative paths, not an attribution of the historical OSError subtype.
             self.network.side_effect = [urllib.error.URLError('synthetic'), OSError('synthetic'),
@@ -890,6 +1013,24 @@ class SmokeProbeTests(OfflineCase):
             self.assertEqual(self.network.call_args_list, [mock.call('http://127.0.0.1:18082/', timeout=2)] * 5)
             self.assertEqual(sleeps.call_args_list, [mock.call(2)] * 4)
             self.assertTrue(response.closed)
+
+    def test_smoke_fails_closed_when_required_security_headers_are_missing_or_x_powered_by_present(self):
+        for mutation in ('missing-corp', 'missing-nosniff', 'powered-by'):
+            with self.subTest(mutation=mutation), self.probe_fixture() as (image, sleeps, _alarms):
+                headers = smoke_headers()
+                if mutation == 'missing-corp':
+                    del headers['Cross-Origin-Resource-Policy']
+                elif mutation == 'missing-nosniff':
+                    headers['X-Content-Type-Options'] = 'sniff'
+                else:
+                    headers['X-Powered-By'] = 'Next.js'
+                response = io.BytesIO()
+                response.status = 200
+                response.headers = headers
+                self.network.side_effect = [response]
+                with self.assertRaisesRegex(release.Refused, 'exact-image runtime security header mismatch'):
+                    release.smoke(image)
+                sleeps.assert_not_called()
 
     def test_persistent_os_failures_and_non_200_responses_exhaust_the_attempt_bound(self):
         for outcome in ('os', 'non-200'):
@@ -942,6 +1083,7 @@ class SmokeProbeTests(OfflineCase):
         self.assertIn('fs.lstatSync(path, {throwIfNoEntry: false})', script)
         self.assertNotIn('existsSync', script)  # Following a dangling link would incorrectly report absence.
         self.assertNotIn('process.env', script)
+        self.assertIn("fs.readdirSync('/opt')", script)
         for path in ('/usr/local/lib/node_modules/npm', '/usr/local/lib/node_modules/corepack', '/opt/yarn-v1.22.22',
                      '/usr/local/bin/npm', '/usr/local/bin/npx', '/usr/local/bin/corepack',
                      '/usr/local/bin/yarn', '/usr/local/bin/yarnpkg'):
@@ -1222,6 +1364,46 @@ class ProducerTests(OfflineCase):
                     smoke.assert_called_once_with(fixture.receipt['image'])
                 self.assertEqual(sum(argv[:2] == ['docker', 'save'] for argv in calls), 0 if result == 'smoke-error' else 1)
 
+    def test_noncandidate_smoke_operation_also_exports_and_scans_image(self):
+        fixture = Fixture()
+        scratch = self.tmp / 'kira-admin8-pr-smoke'
+        scratch.mkdir()
+        env = {
+            'GITHUB_REPOSITORY': release.REPOSITORY, 'GITHUB_REPOSITORY_ID': '55',
+            'GITHUB_SHA': SHA, 'GITHUB_WORKFLOW_SHA': SHA,
+            'GITHUB_WORKFLOW_REF': f'{release.REPOSITORY}/{release.CI}@refs/pull/42/merge',
+            'GITHUB_REF': 'refs/pull/42/merge', 'GITHUB_EVENT_NAME': 'pull_request',
+            'GITHUB_RUN_ID': '404', 'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_JOB': 'container',
+            'RUNNER_TEMP': str(self.tmp),
+        }
+        release.write_json(scratch / 'owner.json', {k: env[k] for k in ('GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'GITHUB_JOB')})
+        scanner = release.gzip.compress(tar_bytes('grype', b'fixture, not an executable'), mtime=0)
+        calls = []
+
+        def command(argv, **kwargs):
+            calls.append(argv)
+            if argv[:3] == ['docker', 'image', 'inspect']:
+                return inspected(fixture.receipt['image'])
+            if argv[:2] == ['docker', 'save']:
+                kwargs['output'].write(fixture.plain)
+                return b''
+            self.assertEqual(argv[0], str(scratch / 'grype'))
+            kwargs['output'].write(release.canonical(fixture.scan))
+            return b''
+
+        self.process.side_effect = command
+        with mock.patch.dict(os.environ, env), \
+             mock.patch.object(sys, 'argv', ['image_release.py', 'smoke', '--scratch', str(scratch), '--image-id', IMAGE]), \
+             mock.patch.object(release.signal, 'signal'), mock.patch.object(release.os, 'umask'), \
+             mock.patch.object(release, 'smoke') as smoked, \
+             mock.patch.object(release.urllib.request, 'urlopen', return_value=io.BytesIO(scanner)), \
+             mock.patch.object(release, 'GRYPE_SHA', release.digest(scanner)):
+            release.main()
+        smoked.assert_called_once_with(fixture.receipt['image'])
+        self.assertEqual(sum(argv[:2] == ['docker', 'save'] for argv in calls), 1)
+        self.assertEqual(sum(argv[0] == str(scratch / 'grype') for argv in calls), 1)
+        self.assertFalse((scratch / 'receipt.json').exists())
+
 
 class FailureDiagnosticTests(OfflineCase):
     def diagnostic(self, error):
@@ -1439,6 +1621,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(ci.count('run: npm audit --omit=dev --audit-level=high'), 2)
         self.assertEqual(ci.count('uses: docker/build-push-action@'), 1)
         self.assertIn('platforms: linux/amd64', ci)
+        self.assertIn('provenance: false', ci)
+        self.assertIn('sbom: false', ci)
         self.assertIn('BUILT_IMAGE_ID: ${{ steps.build.outputs.imageid }}', ci)
         self.assertIn('name: admin-image-${{ github.run_id }}-${{ github.run_attempt }}', ci)
         self.assertEqual(ci.count('retention-days: 3'), 2)

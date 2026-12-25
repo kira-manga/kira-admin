@@ -122,13 +122,45 @@ async function login(page) {
   await page.waitForSelector('.welcome-panel', { timeout: 15_000 });
 }
 
-async function navigate(page, label, isMobile = false) {
-  if (isMobile) {
-    await page.click('button[aria-label="Open navigation"]');
+async function assertManagerListScrollable(page, name) {
+  const report = await page.evaluate(() => {
+    const manager = document.querySelector('.manager-list');
+    const list = document.querySelector('.manager-list .entity-list');
+    if (!manager || !list) return null;
+    const managerStyle = getComputedStyle(manager);
+    const listStyle = getComputedStyle(list);
+    return {
+      managerDisplay: managerStyle.display,
+      managerDirection: managerStyle.flexDirection,
+      listOverflowY: listStyle.overflowY,
+      listClientHeight: list.clientHeight,
+      listScrollHeight: list.scrollHeight,
+      rowCount: list.querySelectorAll('.source-row, .entity-row').length,
+    };
+  });
+  if (!report) {
+    throw new Error(`[${name}] Expected .manager-list .entity-list to be rendered`);
+  }
+  if (report.rowCount < 8) {
+    throw new Error(`[${name}] Expected >= 8 items in .manager-list, got ${report.rowCount}`);
+  }
+  if (report.managerDisplay !== 'flex' || report.managerDirection !== 'column') {
+    throw new Error(`[${name}] Expected .manager-list flex column, got ${report.managerDisplay}/${report.managerDirection}`);
+  }
+  if (!['auto', 'scroll'].includes(report.listOverflowY) || report.listScrollHeight <= report.listClientHeight) {
+    throw new Error(`[${name}] Expected .entity-list to scroll vertically (overflowY=${report.listOverflowY}, clientHeight=${report.listClientHeight}, scrollHeight=${report.listScrollHeight})`);
+  }
+}
+
+async function navigate(page, label) {
+  const menuButton = page.locator('button[aria-label="Open navigation"]');
+  const useDrawer = await menuButton.isVisible();
+  if (useDrawer) {
+    await menuButton.click();
     await page.waitForSelector('.sidebar.sidebar-open', { timeout: 5_000 });
   }
   await page.locator('.sidebar nav button', { has: page.locator('strong', { hasText: label }) }).click();
-  if (isMobile) {
+  if (useDrawer) {
     await waitUntil(page, () => !document.querySelector('.sidebar.sidebar-open'), 5_000, 'sidebar closed');
   }
 }
@@ -359,10 +391,61 @@ async function main() {
       await page.waitForSelector('.empty-state', { timeout: 15_000 });
       await capture(desktop, '30-media-empty-desktop', { route: '#media/empty' });
 
+      // Error scenario across Overview, Sources, Audit
+      await setScenario('error');
+      desktop.setExpectedHttpError('status of 503');
+
+      await navigate(page, 'Overview');
+      await page.waitForSelector('.notice-error', { timeout: 15_000 });
+      await capture(desktop, '30a-overview-error-desktop', { route: '#overview/error' });
+
+      await navigate(page, 'Sources');
+      await page.waitForSelector('.notice-error', { timeout: 15_000 });
+      await capture(desktop, '30b-sources-error-desktop', { route: '#sources/error' });
+
+      await navigate(page, 'Audit history');
+      await page.waitForSelector('.notice-error', { timeout: 15_000 });
+      await capture(desktop, '30c-audit-error-desktop', { route: '#audit/error' });
+
+      desktop.setExpectedHttpError(null);
+      await setScenario('populated');
+
       await desktop.context.close();
     }
 
-    // 3. Mobile viewport (390x844) coverage: Login, 404, Overview, Drawer open, Sources, Audit
+    // 2b. Tablet viewport (768x1024) coverage with >= 8 sources .manager-list overflow check
+    {
+      await setScenario('populated');
+      const tablet = await createAuditedContext(browser, { width: 768, height: 1024 });
+      const { page } = tablet;
+
+      await login(page);
+      await capture(tablet, '30d-overview-populated-tablet', { viewport: '768x1024', route: '#overview' });
+
+      await navigate(page, 'Sources');
+      await page.waitForSelector('.source-kpis', { timeout: 15_000 });
+      await page.waitForSelector('.revision-list article', { timeout: 15_000 });
+      await assertManagerListScrollable(page, '30e-sources-populated-tablet');
+      await capture(tablet, '30e-sources-populated-tablet', { viewport: '768x1024', route: '#sources' });
+
+      await navigate(page, 'Changesets');
+      await page.waitForSelector('.source-row', { timeout: 15_000 });
+      await page.click('.source-row:has-text("September Arabic Sources Refresh")');
+      await page.waitForSelector('.changeset-form', { timeout: 10_000 });
+      await capture(tablet, '30f-changesets-open-tablet', { viewport: '768x1024', route: '#changesets/open' });
+
+      await navigate(page, 'Tutorials');
+      await page.waitForSelector('.tutorial-revisions article', { timeout: 15_000 });
+      await capture(tablet, '30g-tutorials-populated-tablet', { viewport: '768x1024', route: '#tutorials' });
+
+      await navigate(page, 'Media');
+      await page.waitForSelector('.media-grid .media-card img', { timeout: 15_000 });
+      await capture(tablet, '30h-media-populated-tablet', { viewport: '768x1024', route: '#media' });
+
+      await tablet.context.close();
+    }
+
+    // 3. Mobile viewport (390x844) coverage: full workspace + editors
     {
       await setScenario('populated');
       const mobile = await createAuditedContext(browser, { width: 390, height: 844 });
@@ -387,14 +470,52 @@ async function main() {
       await page.click('button[aria-label="Close navigation"]');
       await waitUntil(page, () => !document.querySelector('.sidebar.sidebar-open'), 5_000, 'sidebar closed');
 
-      await navigate(page, 'Sources', true);
+      await navigate(page, 'Sources');
       await page.waitForSelector('.source-kpis', { timeout: 15_000 });
       await page.waitForSelector('.revision-list article', { timeout: 15_000 });
+      await assertManagerListScrollable(page, '35-sources-populated-mobile');
       await capture(mobile, '35-sources-populated-mobile', { viewport: '390x844', route: '#sources' });
 
-      await navigate(page, 'Audit history', true);
+      await page.click('button:has-text("Edit selected source")');
+      await page.waitForSelector('[role="dialog"][aria-label="Source draft editor"]', { timeout: 15_000 });
+      await capture(mobile, '35a-sources-editor-mobile', { viewport: '390x844', route: '#sources/editor', fullPage: false });
+      await page.click('button[aria-label="Close editor"]');
+      await waitUntil(page, () => !document.querySelector('[aria-label="Source draft editor"]'), 5_000, 'source editor closed');
+
+      await navigate(page, 'Audit history');
       await page.waitForSelector('.audit-table article', { timeout: 15_000 });
       await capture(mobile, '36-audit-populated-mobile', { viewport: '390x844', route: '#audit' });
+
+      await navigate(page, 'Changesets');
+      await page.waitForSelector('.source-row', { timeout: 15_000 });
+      await page.click('.source-row:has-text("September Arabic Sources Refresh")');
+      await page.waitForSelector('.changeset-form', { timeout: 10_000 });
+      await capture(mobile, '37-changesets-open-mobile', { viewport: '390x844', route: '#changesets/open' });
+
+      await navigate(page, 'Tutorials');
+      await page.waitForSelector('.tutorial-revisions article', { timeout: 15_000 });
+      await capture(mobile, '38-tutorials-populated-mobile', { viewport: '390x844', route: '#tutorials' });
+
+      await page.click('button:has-text("Create revision")');
+      await page.waitForSelector('[role="dialog"][aria-label^="Tutorial revision editor"]', { timeout: 15_000 });
+      await capture(mobile, '39-tutorial-editor-mobile', { viewport: '390x844', route: '#tutorials/editor', fullPage: false });
+      await page.click('button[aria-label="Close editor"]');
+      await waitUntil(page, () => !document.querySelector('[aria-label^="Tutorial revision editor"]'), 5_000, 'tutorial editor closed');
+
+      await navigate(page, 'Categories');
+      await page.waitForSelector('.revision-list article', { timeout: 15_000 });
+      await capture(mobile, '40-categories-populated-mobile', { viewport: '390x844', route: '#categories' });
+
+      await navigate(page, 'Media');
+      await page.waitForSelector('.media-grid .media-card img', { timeout: 15_000 });
+      await capture(mobile, '41-media-populated-mobile', { viewport: '390x844', route: '#media' });
+
+      await navigate(page, 'Complaints');
+      await page.waitForSelector('input[name="dataScopeId"]', { timeout: 15_000 });
+      await page.fill('input[name="dataScopeId"]', COMPLAINT_SCOPE);
+      await page.click('button:has-text("Search complaints")');
+      await page.waitForSelector('[aria-label="Complaint search results"]', { timeout: 15_000 });
+      await capture(mobile, '42-complaints-search-mobile', { viewport: '390x844', route: '#complaints/search' });
 
       await mobile.context.close();
     }

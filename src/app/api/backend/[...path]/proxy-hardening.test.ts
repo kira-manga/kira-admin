@@ -170,4 +170,35 @@ describe('backend BFF proxy traversal, body cap, and response header hardening',
     expect(cancel).toHaveBeenCalledOnce();
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('forces Cache-Control: no-store, adds nosniff, and rejects non-JSON upstream Content-Types unread with 502', async () => {
+    const { GET } = await import('./route');
+    fetchMock.mockResolvedValueOnce(new Response('{"items":[]}', {
+      status: 200,
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3600' },
+    }));
+    const ok = await GET(
+      new Request(`${adminOrigin}/api/backend/audit`, { headers: signedRequestHeaders(session) }),
+      { params: Promise.resolve({ path: ['audit'] }) },
+    );
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get('cache-control')).toBe('no-store');
+    expect(ok.headers.get('x-content-type-options')).toBe('nosniff');
+
+    for (const badType of ['text/html; charset=utf-8', 'image/svg+xml']) {
+      const cancel = vi.fn();
+      fetchMock.mockResolvedValueOnce(new Response(new ReadableStream({
+        start(controller) { controller.enqueue(new TextEncoder().encode('<script>alert(1)</script>')); },
+        cancel,
+      }), { status: 200, headers: { 'Content-Type': badType } }));
+      const rejected = await GET(
+        new Request(`${adminOrigin}/api/backend/audit`, { headers: signedRequestHeaders(session) }),
+        { params: Promise.resolve({ path: ['audit'] }) },
+      );
+      expect(rejected.status).toBe(502);
+      expect(rejected.headers.get('cache-control')).toBe('no-store');
+      expect(rejected.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(cancel).toHaveBeenCalledOnce();
+    }
+  });
 });

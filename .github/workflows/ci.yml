@@ -99,6 +99,8 @@ jobs:
           context: .
           load: true
           push: false
+          provenance: false
+          sbom: false
           platforms: linux/amd64
           tags: kira-admin:${{ github.sha }}
           build-args: |
@@ -108,7 +110,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Smoke noncandidate CI images by their actual image ID
+      - name: Smoke and scan noncandidate CI images by their actual image ID
         if: github.event_name != 'workflow_dispatch' && github.ref != 'refs/heads/main'
         env:
           SCRATCH: ${{ steps.scratch.outputs.path }}
