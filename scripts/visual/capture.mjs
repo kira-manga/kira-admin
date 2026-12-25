@@ -141,6 +141,9 @@ async function main() {
 
   async function capture(session, name, options = {}) {
     const { fullPage = true, viewport = '1440x900', route = '/' } = options;
+    if (fullPage) {
+      await session.page.evaluate(() => window.scrollTo({ top: 0, left: 0, behavior: 'instant' }));
+    }
     const metrics = await assertVisualInvariants(session.page, name);
     session.assertNoErrors(name);
     const filename = `${name}.png`;
