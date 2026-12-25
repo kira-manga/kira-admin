@@ -650,7 +650,7 @@ if (fs.readSync(fd, data, 0, data.length, 0) !== data.length) throw new Error('i
 fs.closeSync(fd);
 const apk = data.toString('utf8').split(/\n\n+/)
   .map(block => [block.match(/^P:(.+)$/m)?.[1], block.match(/^V:(.+)$/m)?.[1]])
-  .filter(([name]) => name === 'libcrypto3' || name === 'libssl3' || name === 'zlib')
+  .filter(([name]) => name === 'busybox' || name === 'busybox-binsh' || name === 'libcrypto3' || name === 'libssl3' || name === 'ssl_client' || name === 'zlib')
   .sort(([a], [b]) => a.localeCompare(b));
 const paths = [
   '/usr/local/lib/node_modules/npm', '/usr/local/lib/node_modules/corepack', '/opt/yarn-v1.22.22',
@@ -664,9 +664,11 @@ process.stdout.write(JSON.stringify({
     inventory = parse_json(command(['docker', 'exec', name, '/usr/local/bin/node', '--eval', script],
                                    seconds=15, maximum=4096), 4096)
     need(type(inventory) is dict and set(inventory) == {'node', 'openssl', 'uid', 'euid', 'apk', 'tool_paths_present'}
-         and inventory['node'] == '24.21.0' and inventory['openssl'] == '3.5.8'
+         and inventory['node'] == '24.24.0' and inventory['openssl'] == '3.5.10'
          and all(type(inventory[field]) is int and 0 < inventory[field] < 2**32 for field in ('uid', 'euid'))
-         and inventory['apk'] == [['libcrypto3', '3.5.10-r0'], ['libssl3', '3.5.10-r0'], ['zlib', '1.4-r0']]
+         and inventory['apk'] == [['busybox', '1.37.0-r35'], ['busybox-binsh', '1.37.0-r35'],
+                                  ['libcrypto3', '3.5.10-r0'], ['libssl3', '3.5.10-r0'],
+                                  ['ssl_client', '1.37.0-r35'], ['zlib', '1.4-r0']]
          and inventory['tool_paths_present'] == [], 'exact-image runtime inventory mismatch')
     print('PASS exact-image runtime inventory:', canonical(inventory).decode())
     return inventory
