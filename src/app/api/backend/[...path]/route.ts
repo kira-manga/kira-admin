@@ -32,6 +32,7 @@ async function readBoundedBody(
   }
   if (!request.body) return { ok: true, body: new ArrayBuffer(0) };
   if (signal.aborted) {
+    await request.body.cancel().catch(() => {});
     const timedOut = signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError';
     return {
       ok: false,

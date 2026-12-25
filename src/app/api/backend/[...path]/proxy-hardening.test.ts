@@ -144,12 +144,15 @@ describe('backend BFF proxy traversal, body cap, and response header hardening',
     const cancel = vi.fn();
     let startedPull!: () => void;
     const pulling = new Promise<void>((resolve) => { startedPull = resolve; });
-    const body = new ReadableStream<Uint8Array>({
-      pull() {
-        startedPull();
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull() {
+          startedPull();
+        },
+        cancel,
       },
-      cancel,
-    });
+      { highWaterMark: 0 },
+    );
     const request = {
       url: `${adminOrigin}/api/backend/${path.join('/')}`,
       method: 'PUT',
