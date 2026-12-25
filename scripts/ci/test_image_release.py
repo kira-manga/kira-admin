@@ -86,8 +86,10 @@ def scan_report():
 
 
 def runtime_report():
-    return {'node': '24.21.0', 'openssl': '3.5.8', 'uid': 1000, 'euid': 1000,
-            'apk': [['libcrypto3', '3.5.10-r0'], ['libssl3', '3.5.10-r0'], ['zlib', '1.4-r0']], 'tool_paths_present': []}
+    return {'node': '24.24.0', 'openssl': '3.5.10', 'uid': 1000, 'euid': 1000,
+            'apk': [['busybox', '1.37.0-r35'], ['busybox-binsh', '1.37.0-r35'],
+                    ['libcrypto3', '3.5.10-r0'], ['libssl3', '3.5.10-r0'],
+                    ['ssl_client', '1.37.0-r35'], ['zlib', '1.4-r0']], 'tool_paths_present': []}
 
 
 def inspected(image):
@@ -692,6 +694,42 @@ class ArchiveAndScanTests(OfflineCase):
             report['descriptor']['db']['status']['schemaVersion'] = version
             with self.subTest(version=version), self.assertRaises(release.Refused):
                 release.validate_scan(report, IMAGE)
+
+    def test_containerd_oci_manifest_id_resolves_verified_config_id_for_grype(self):
+        config_raw = release.canonical({'os': 'linux', 'architecture': 'amd64', 'rootfs': {'type': 'layers', 'diff_ids': []}})
+        config_id = 'sha256:' + release.digest(config_raw)
+        oci_manifest = release.canonical({
+            'schemaVersion': 2,
+            'mediaType': 'application/vnd.oci.image.manifest.v1+json',
+            'config': {'mediaType': 'application/vnd.oci.image.config.v1+json', 'digest': config_id, 'size': len(config_raw)},
+            'layers': [],
+        })
+        manifest_id = 'sha256:' + release.digest(oci_manifest)
+        index_raw = release.canonical({
+            'schemaVersion': 2,
+            'mediaType': 'application/vnd.oci.image.index.v1+json',
+            'manifests': [{'mediaType': 'application/vnd.oci.image.manifest.v1+json', 'digest': manifest_id, 'size': len(oci_manifest)}],
+        })
+        docker_manifest = release.canonical([{'Config': 'blobs/sha256/' + config_id[7:], 'RepoTags': ['kira-admin:' + SHA], 'Layers': []}])
+        archive = self.tmp / 'oci-image.tar'
+        with tarfile.open(archive, 'w') as bundle:
+            for name, content in (
+                ('oci-layout', b'{"imageLayoutVersion":"1.0.0"}'),
+                ('index.json', index_raw),
+                ('manifest.json', docker_manifest),
+                ('blobs/sha256/' + manifest_id[7:], oci_manifest),
+                ('blobs/sha256/' + config_id[7:], config_raw),
+            ):
+                info = tarfile.TarInfo(name)
+                info.size = len(content)
+                bundle.addfile(info, io.BytesIO(content))
+        self.assertEqual(release.archive_scan_target(archive, manifest_id), config_id)
+        self.assertEqual(release.archive_scan_target(archive, config_id), config_id)
+        report = scan_report()
+        report['source']['target']['imageID'] = config_id
+        self.assertTrue(release.validate_scan(report, release.archive_scan_target(archive, manifest_id))['valid'])
+        with self.assertRaises(release.Refused):
+            release.archive_scan_target(archive, 'sha256:' + 'f' * 64)
 
 
 class ApiTests(OfflineCase):
