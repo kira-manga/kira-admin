@@ -1,5 +1,5 @@
 import { isComplaintDetailPath, isComplaintDetailQuery } from './admin-route-policy';
-import { authenticatedFetch } from './client-api';
+import { ApiError, authenticatedFetch } from './client-api';
 import { ComplaintReadWireError, decodeComplaintAdminDetail, decodeComplaintAdminPage, type ParsedComplaintAdminDetail, type ParsedComplaintAdminPage } from './complaint-read-wire';
 import { prepareComplaintAdminSearch, type ComplaintAdminSearchInput, type ComplaintAdminSearchQuery } from './complaint-search-wire';
 import { decodeComplaintAdminStats, type ParsedComplaintAdminStats } from './complaint-stats-wire';
@@ -83,6 +83,7 @@ async function fetchComplaintRead<T>(signal: AbortSignal, path: string, body: st
     if (deadline.signal.aborted) throw new ComplaintReadClientError('NETWORK');
     if (error instanceof ComplaintReadClientError) throw error;
     if (error instanceof ComplaintReadWireError) throw new ComplaintReadClientError('INVALID_RESPONSE');
+    if (error instanceof ApiError && error.status === 401) throw new ComplaintReadClientError('SESSION_EXPIRED');
     // No response body, arbitrary exception message, identifier or nested cause crosses this boundary.
     throw new ComplaintReadClientError('NETWORK');
   } finally {

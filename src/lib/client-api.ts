@@ -16,6 +16,22 @@ export function setSessionExpiredHandler(handler: ((generation: string) => void)
   sessionExpiredHandler = handler;
 }
 
+export function hasLiveLocalSession(generation: string): boolean {
+  const captured = selection();
+  return Boolean(
+    captured
+    && captured.generation === generation
+    && isSessionSelector(captured.generation)
+    && isCsrfToken(captured.csrfToken)
+    && isFutureExpiry(captured.expiresAt),
+  );
+}
+
+export function clearLocalSession() {
+  sessionVersion++;
+  select(null);
+}
+
 function notifyLocalSessionExpired(captured: ReturnType<typeof captureAdminSession>) {
   if (captured.isCurrent()) {
     sessionExpiredHandler?.(captured.generation);
@@ -43,7 +59,14 @@ function select(value: SessionAcknowledgement | null) {
 export function captureAdminSession() {
   const captured = selection();
   const version = sessionVersion;
-  if (!captured || !isSessionSelector(captured.generation) || !isCsrfToken(captured.csrfToken) || !isFutureExpiry(captured.expiresAt)) {
+  if (!captured || !isSessionSelector(captured.generation) || !isCsrfToken(captured.csrfToken)) {
+    throw new ApiError('Sign in again before continuing.', 401);
+  }
+  if (!isFutureExpiry(captured.expiresAt)) {
+    const expiredGeneration = captured.generation;
+    sessionVersion++;
+    select(null);
+    sessionExpiredHandler?.(expiredGeneration);
     throw new ApiError('Sign in again before continuing.', 401);
   }
   return { generation: captured.generation, csrfToken: captured.csrfToken,
@@ -168,10 +191,17 @@ export async function apiFetchWithMeta<T>(path: string, init: RequestInit = {}):
   return { data: await response.json() as T, ...metadata };
 }
 
-export function apiUpload<T>(endpoint: string, body: FormData, onProgress: (progress: UploadProgress) => void): Promise<T> {
+export function apiUpload<T>(endpoint: string, body: FormData, onProgress: (progress: UploadProgress) => void, signal?: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new ApiError('Upload was cancelled.', 0));
+      return;
+    }
     const captured = captureAdminSession();
     const request = new XMLHttpRequest();
+    const onAbort = () => { request.abort(); };
+    const cleanup = () => { signal?.removeEventListener('abort', onAbort); };
+    signal?.addEventListener('abort', onAbort, { once: true });
     request.open('POST', endpoint);
     request.timeout = 70_000;
     request.setRequestHeader('Accept', 'application/json, application/problem+json');
@@ -182,6 +212,7 @@ export function apiUpload<T>(endpoint: string, body: FormData, onProgress: (prog
       onProgress({ loaded: event.loaded, total: event.total, percent: Math.min(100, Math.round((event.loaded / event.total) * 100)) });
     });
     request.addEventListener('load', () => {
+      cleanup();
       if (request.status < 200 || request.status >= 300) {
         if (request.status === 401 && typeof request.getResponseHeader === 'function' && request.getResponseHeader('www-authenticate') === localSessionChallenge) {
           notifyLocalSessionExpired(captured);
@@ -200,9 +231,9 @@ export function apiUpload<T>(endpoint: string, body: FormData, onProgress: (prog
         reject(new ApiError('The server returned an invalid response.', request.status));
       }
     });
-    request.addEventListener('error', () => reject(new ApiError('Upload failed because the server could not be reached.', 0)));
-    request.addEventListener('abort', () => reject(new ApiError('Upload was cancelled.', 0)));
-    request.addEventListener('timeout', () => reject(new ApiError('The production API timed out while processing the upload.', 504)));
+    request.addEventListener('error', () => { cleanup(); reject(new ApiError('Upload failed because the server could not be reached.', 0)); });
+    request.addEventListener('abort', () => { cleanup(); reject(new ApiError('Upload was cancelled.', 0)); });
+    request.addEventListener('timeout', () => { cleanup(); reject(new ApiError('The production API timed out while processing the upload.', 504)); });
     request.send(body);
   });
 }

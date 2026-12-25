@@ -36,7 +36,7 @@ export async function saveAndAdoptChangeset(
   const result = await request(`source-changesets/${action.id}`, {
     method: 'PUT',
     headers: { 'If-Match': action.current.etag },
-    body: JSON.stringify({ name: action.current.value.name, description: action.current.value.description, operations }),
+    body: JSON.stringify({ name: action.current.value.name, description: action.current.value.description ?? null, operations }),
   });
   if (!result.etag) throw new Error('The backend did not return the updated changeset ETag.');
   if (!action.isCurrent()) return null;

@@ -483,11 +483,17 @@ def archive_scan_target(archive, expected_image):
     expected = image_id(expected_image)
     with tarfile.open(archive, 'r:') as bundle:
         members = {}
-        for member in bundle.getmembers():
+        seen = set()
+        count = 0
+        for member in bundle:
+            count += 1
+            need(count <= 4096, 'archive exceeds entry limit')
+            norm = member.name.removeprefix('./')
+            need(norm not in seen, 'duplicate archive member')
+            seen.add(norm)
             if member.isfile():
-                members[member.name.removeprefix('./')] = member
-        if 'manifest.json' not in members:
-            return expected
+                members[norm] = member
+        need('manifest.json' in members, 'missing image manifest')
 
         def read_member(name, limit=1024 * 1024):
             member = members.get(name)
@@ -502,35 +508,56 @@ def archive_scan_target(archive, expected_image):
              'archive must contain exactly one image')
         config_name = manifest[0].get('Config')
         need(isinstance(config_name, str), 'missing image config path')
+        config_name = config_name.removeprefix('./')
         config_raw = read_member(config_name, 1024 * 1024)
         config_id = 'sha256:' + digest(config_raw)
         need(config_name in (config_id[7:] + '.json', 'blobs/sha256/' + config_id[7:]),
              'archive config path/digest mismatch')
+        docker_layers = manifest[0].get('Layers')
+        need(type(docker_layers) is list and all(isinstance(layer, str) for layer in docker_layers),
+             'invalid archive layers')
+        normalized_docker_layers = [layer.removeprefix('./') for layer in docker_layers]
         if config_id == expected:
             return config_id
         need('oci-layout' in members and 'index.json' in members, 'archive image identity mismatch')
         need(parse_json(read_member('oci-layout', 4096), 4096) == {'imageLayoutVersion': '1.0.0'},
              'unsupported OCI layout')
         index = parse_json(read_member('index.json', 64 * 1024), 64 * 1024)
-        manifests = index.get('manifests') if type(index) is dict else None
-        need(index.get('schemaVersion') == 2 and type(manifests) is list and len(manifests) == 1
-             and type(manifests[0]) is dict, 'unexpected OCI index')
-        target_digest = image_id(manifests[0].get('digest'))
+        need(type(index) is dict and index.get('schemaVersion') == 2
+             and type(index.get('manifests')) is list and len(index['manifests']) == 1
+             and type(index['manifests'][0]) is dict, 'unexpected OCI index')
+        top = index['manifests'][0]
+        target_digest = image_id(top.get('digest'))
         need(target_digest == expected, 'archive image identity mismatch')
         oci_raw = read_member('blobs/sha256/' + target_digest[7:], 64 * 1024)
-        need('sha256:' + digest(oci_raw) == target_digest, 'OCI manifest digest mismatch')
+        need('sha256:' + digest(oci_raw) == target_digest
+             and type(top.get('size')) is int and top.get('size') == len(oci_raw),
+             'OCI manifest digest or size mismatch')
         oci = parse_json(oci_raw, 64 * 1024)
         need(type(oci) is dict and oci.get('schemaVersion') == 2, 'invalid OCI manifest')
         if type(oci.get('manifests')) is list and len(oci['manifests']) == 1:
             inner = oci['manifests'][0]
-            inner_digest = image_id(inner.get('digest') if type(inner) is dict else None)
+            need(type(inner) is dict, 'invalid OCI inner manifest descriptor')
+            inner_digest = image_id(inner.get('digest'))
             oci_raw = read_member('blobs/sha256/' + inner_digest[7:], 64 * 1024)
-            need('sha256:' + digest(oci_raw) == inner_digest, 'OCI inner manifest digest mismatch')
+            need('sha256:' + digest(oci_raw) == inner_digest
+                 and type(inner.get('size')) is int and inner.get('size') == len(oci_raw),
+                 'OCI inner manifest digest or size mismatch')
             oci = parse_json(oci_raw, 64 * 1024)
             need(type(oci) is dict and oci.get('schemaVersion') == 2, 'invalid OCI inner manifest')
         oci_config = oci.get('config')
         need(type(oci_config) is dict and oci_config.get('digest') == config_id
-             and oci_config.get('size') == len(config_raw), 'OCI config descriptor mismatch')
+             and type(oci_config.get('size')) is int and oci_config.get('size') == len(config_raw),
+             'OCI config descriptor mismatch')
+        oci_layers = oci.get('layers')
+        need(type(oci_layers) is list, 'invalid OCI layers')
+        expected_layers = []
+        for layer in oci_layers:
+            need(type(layer) is dict and type(layer.get('size')) is int and layer['size'] >= 0,
+                 'invalid OCI layer descriptor')
+            layer_digest = image_id(layer.get('digest'))
+            expected_layers.append('blobs/sha256/' + layer_digest[7:])
+        need(normalized_docker_layers == expected_layers, 'OCI layer descriptor mismatch')
         return config_id
 
 
@@ -721,9 +748,14 @@ const paths = [
   '/usr/local/lib/node_modules/npm', '/usr/local/lib/node_modules/corepack', '/opt/yarn-v1.22.22',
   '/usr/local/bin/npm', '/usr/local/bin/npx', '/usr/local/bin/corepack', '/usr/local/bin/yarn', '/usr/local/bin/yarnpkg',
 ];
+let optYarn = [];
+try {
+  optYarn = fs.readdirSync('/opt').filter(entry => entry.startsWith('yarn')).map(entry => '/opt/' + entry);
+} catch {}
+const toolPaths = [...new Set([...paths, ...optYarn])];
 process.stdout.write(JSON.stringify({
   node: process.versions.node, openssl: process.versions.openssl, uid: process.getuid(), euid: process.geteuid(), apk,
-  tool_paths_present: paths.filter(path => fs.lstatSync(path, {throwIfNoEntry: false}) !== undefined),
+  tool_paths_present: toolPaths.filter(path => fs.lstatSync(path, {throwIfNoEntry: false}) !== undefined),
 }));
 """
     inventory = parse_json(command(['docker', 'exec', name, '/usr/local/bin/node', '--eval', script],
@@ -737,6 +769,19 @@ process.stdout.write(JSON.stringify({
          and inventory['tool_paths_present'] == [], 'exact-image runtime inventory mismatch')
     print('PASS exact-image runtime inventory:', canonical(inventory).decode())
     return inventory
+
+
+def verify_smoke_headers(headers):
+    normalized = {key.lower(): value for key, value in headers.items()}
+    csp = normalized.get('content-security-policy', '')
+    need("default-src 'self'" in csp and "frame-ancestors 'none'" in csp
+         and normalized.get('x-content-type-options') == 'nosniff'
+         and normalized.get('x-frame-options') == 'DENY'
+         and normalized.get('referrer-policy') == 'no-referrer'
+         and normalized.get('cross-origin-opener-policy') == 'same-origin'
+         and normalized.get('cross-origin-resource-policy') == 'same-origin'
+         and 'x-powered-by' not in normalized,
+         'exact-image runtime security header mismatch')
 
 
 def smoke(expected):
@@ -757,6 +802,7 @@ def smoke(expected):
                 try:
                     with OPENER.open('http://127.0.0.1:18082/', timeout=2) as response:
                         if response.status == 200:
+                            verify_smoke_headers(response.headers)
                             return
                 except OSError:
                     pass
@@ -827,26 +873,7 @@ def remove_image(directory):
         marker.unlink()
 
 
-def produce(directory, ctx, identity):
-    production = ctx['event_name'] == 'push' and ctx['ref'] == 'refs/heads/main'
-    need(production or ctx['event_name'] == 'workflow_dispatch', 'not an artifact-producing event')
-    need(ctx['workflow_ref'] == f"{REPOSITORY}/{CI}@{ctx['ref']}" and ctx['workflow_sha'] == ctx['sha'],
-         'wrong producer workflow')
-    need(command(['git', 'rev-parse', 'HEAD']).decode().strip() == ctx['sha']
-         and not command(['git', 'status', '--porcelain', '--untracked-files=all']).strip(), 'producer checkout is dirty or changed')
-    tree = hex_value(command(['git', 'rev-parse', 'HEAD^{tree}']).decode().strip(), 40)
-    image = image_for(ctx, identity)
-    remember_image(directory, image)
-    smoke(image)  # This exact ID, not a mutable tag, is executed.
-    inspect_image(image)  # The one tag exported below must STILL resolve to the smoked ID.
-    plain = directory / 'image.tar'
-    with plain.open('xb') as target:
-        command(['docker', 'save', image['tag']], seconds=180, output=target, maximum=MAX_TAR)
-    expanded = file_identity(plain, MAX_TAR)
-    with (directory / 'image.tar.gz').open('xb') as target:
-        command(['gzip', '--no-name', '--stdout', str(plain)], seconds=180, output=target, maximum=MAX_IMAGE)
-    archive = file_identity(directory / 'image.tar.gz', MAX_IMAGE)
-
+def scan_archive(directory, plain, expected_image_id):
     scanner_archive = directory / 'grype.tar.gz'
     scanner_url = f'https://github.com/anchore/grype/releases/download/v{GRYPE_VERSION}/grype_{GRYPE_VERSION}_linux_amd64.tar.gz'
     # Public pinned tool download: no API or production credential is supplied.
@@ -868,7 +895,30 @@ def produce(directory, ctx, identity):
                  '--scope', 'squashed', '--output', 'json', 'docker-archive:' + str(plain)],
                 seconds=300, maximum=MAX_SCAN, output=target, env=scan_env, errors=errors)
     raw_scan = file_bytes(directory / 'scan.json', MAX_SCAN)
-    database = validate_scan(parse_json(raw_scan, MAX_SCAN), archive_scan_target(plain, image['id']))
+    database = validate_scan(parse_json(raw_scan, MAX_SCAN), archive_scan_target(plain, expected_image_id))
+    return raw_scan, database
+
+
+def produce(directory, ctx, identity):
+    production = ctx['event_name'] == 'push' and ctx['ref'] == 'refs/heads/main'
+    need(production or ctx['event_name'] == 'workflow_dispatch', 'not an artifact-producing event')
+    need(ctx['workflow_ref'] == f"{REPOSITORY}/{CI}@{ctx['ref']}" and ctx['workflow_sha'] == ctx['sha'],
+         'wrong producer workflow')
+    need(command(['git', 'rev-parse', 'HEAD']).decode().strip() == ctx['sha']
+         and not command(['git', 'status', '--porcelain', '--untracked-files=all']).strip(), 'producer checkout is dirty or changed')
+    tree = hex_value(command(['git', 'rev-parse', 'HEAD^{tree}']).decode().strip(), 40)
+    image = image_for(ctx, identity)
+    remember_image(directory, image)
+    smoke(image)  # This exact ID, not a mutable tag, is executed.
+    inspect_image(image)  # The one tag exported below must STILL resolve to the smoked ID.
+    plain = directory / 'image.tar'
+    with plain.open('xb') as target:
+        command(['docker', 'save', image['tag']], seconds=180, output=target, maximum=MAX_TAR)
+    expanded = file_identity(plain, MAX_TAR)
+    with (directory / 'image.tar.gz').open('xb') as target:
+        command(['gzip', '--no-name', '--stdout', str(plain)], seconds=180, output=target, maximum=MAX_IMAGE)
+    archive = file_identity(directory / 'image.tar.gz', MAX_IMAGE)
+    raw_scan, database = scan_archive(directory, plain, image['id'])
     receipt = {'schema': 1, 'purpose': 'production-candidate' if production else 'no-deploy-rehearsal',
                'source': {'repository': REPOSITORY, 'repository_id': ctx['repository_id'], 'sha': ctx['sha'], 'tree': tree},
                'producer': {'workflow': CI, 'run_id': ctx['run_id'], 'run_attempt': ctx['run_attempt'],
@@ -1007,8 +1057,15 @@ def main():
         return
     if args.operation == 'smoke':
         directory = owned(args.scratch)
-        remember_image(directory, image_for(ctx, args.image_id))
-        smoke(image_for(ctx, args.image_id))
+        image = image_for(ctx, args.image_id)
+        remember_image(directory, image)
+        smoke(image)
+        inspect_image(image)
+        plain = directory / 'image.tar'
+        with plain.open('xb') as target:
+            command(['docker', 'save', image['tag']], seconds=180, output=target, maximum=MAX_TAR)
+        _, database = scan_archive(directory, plain, image['id'])
+        print('PASS noncandidate exact-image smoke/scan:', canonical({'image': image, 'database': database}).decode())
         return
     directory = owned(args.scratch)
     if args.operation == 'cleanup':

@@ -100,4 +100,48 @@ describe('apiFetchWithMeta additive history metadata', () => {
       setSessionExpiredHandler(null);
     }
   });
+
+  it('notifies the registered session-expired handler synchronously on local clock expiry and clears selection', async () => {
+    const { captureAdminSession, setSessionExpiredHandler } = await import('./client-api');
+    const expired = vi.fn();
+    setSessionExpiredHandler(expired);
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 7_200_000);
+    try {
+      expect(() => captureAdminSession()).toThrow('Sign in again');
+      expect(expired).toHaveBeenCalledExactlyOnceWith(fixtureGeneration);
+      expect(() => captureAdminSession()).toThrow('Sign in again');
+      expect(expired).toHaveBeenCalledTimes(1);
+    } finally {
+      nowSpy.mockRestore();
+      setSessionExpiredHandler(null);
+    }
+  });
+
+  it('cancels apiUpload when the optional AbortSignal is already aborted or aborts in flight', async () => {
+    const { apiUpload } = await import('./client-api');
+    const alreadyAborted = new AbortController();
+    alreadyAborted.abort();
+    await expect(apiUpload('/api/tutorial-media-upload', new FormData(), vi.fn(), alreadyAborted.signal))
+      .rejects.toMatchObject({ status: 0, message: 'Upload was cancelled.' });
+
+    const abortSpy = vi.fn();
+    class AbortableUpload {
+      listeners = new Map<string, () => void>();
+      upload = { addEventListener: vi.fn() };
+      timeout = 0;
+      status = 0;
+      responseText = '';
+      open = vi.fn();
+      setRequestHeader = vi.fn();
+      addEventListener(name: string, callback: () => void) { this.listeners.set(name, callback); }
+      abort() { abortSpy(); this.listeners.get('abort')?.(); }
+      send = vi.fn();
+    }
+    vi.stubGlobal('XMLHttpRequest', AbortableUpload);
+    const controller = new AbortController();
+    const pending = apiUpload('/api/tutorial-media-upload', new FormData(), vi.fn(), controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ status: 0, message: 'Upload was cancelled.' });
+    expect(abortSpy).toHaveBeenCalledOnce();
+  });
 });

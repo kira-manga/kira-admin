@@ -207,4 +207,57 @@ describe('mounted Pages upload signed-session boundary', () => {
     expect(vi.getTimerCount()).toBe(0);
     slowInput.stream.destroy();
   });
+
+  it('rejects Transfer-Encoding, non-identity Content-Encoding, non-decimal Content-Length, and invalid multipart boundary before upstream', async () => {
+    const { default: handler } = await import('../pages/api/tutorial-media-upload');
+    const cases: Array<[Record<string, string>, number]> = [
+      [{ 'Transfer-Encoding': 'chunked' }, 400],
+      [{ 'Content-Encoding': 'gzip' }, 415],
+      [{ 'Content-Length': '04' }, 411],
+      [{ 'Content-Length': '4.5' }, 411],
+      [{ 'Content-Type': 'multipart/form-data; no-boundary' }, 415],
+    ];
+    for (const [extra, expectedStatus] of cases) {
+      const input = request(extra);
+      const output = response();
+      await handler(input.stream, output.stream);
+      expect(output.stream.statusCode).toBe(expectedStatus);
+      expect(transport.http).not.toHaveBeenCalled();
+      input.stream.destroy();
+    }
+  });
+
+  it('preserves backendUrl path prefix and rejects 3xx redirects, non-JSON responses, and oversized upstream responses with 502', async () => {
+    vi.stubEnv('KIRA_BACKEND_URL', 'http://backend:8080/custom-prefix');
+    const { default: handler } = await import('../pages/api/tutorial-media-upload');
+
+    for (const mode of ['redirect', 'html', 'oversized', 'retry-429'] as const) {
+      const input = request();
+      const output = response();
+      const upstreamRequest = Object.assign(new PassThrough(), { setTimeout: vi.fn() });
+      const upstreamResponse = Object.assign(new PassThrough(), {
+        statusCode: mode === 'redirect' ? 302 : mode === 'retry-429' ? 429 : 200,
+        headers: mode === 'html'
+          ? { 'content-type': 'text/html' }
+          : mode === 'retry-429'
+            ? { 'content-type': 'application/problem+json', 'retry-after': '45' }
+            : { 'content-type': 'application/json' },
+      });
+      transport.http.mockReturnValueOnce(upstreamRequest);
+      const work = handler(input.stream, output.stream);
+      expect(String(transport.http.mock.calls.at(-1)?.[0])).toBe('http://backend:8080/custom-prefix/api/v1/admin/tutorial-media');
+      input.stream.end('data');
+      transport.http.mock.calls.at(-1)?.[2](upstreamResponse);
+      if (mode === 'oversized') upstreamResponse.end('x'.repeat(65 * 1024));
+      else if (mode === 'retry-429') upstreamResponse.end('{"detail":"rate limited"}');
+      else upstreamResponse.end('<html>bad</html>');
+      await work;
+      if (mode === 'retry-429') {
+        expect(output.stream.statusCode).toBe(429);
+        expect(output.headers.get('retry-after')).toBe('45');
+      } else {
+        expect(output.stream.statusCode).toBe(502);
+      }
+    }
+  });
 });

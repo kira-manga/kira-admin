@@ -1,6 +1,7 @@
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { timingSafeEqual } from 'node:crypto';
+import { Transform } from 'node:stream';
 import { TLSSocket } from 'node:tls';
 
 import type { NextApiRequest, NextApiResponse } from 'next';
@@ -10,7 +11,9 @@ import { readAdminSession, SessionBoundaryError } from '@/lib/server-session';
 import { sessionGenerationHeader } from '@/lib/session-contract';
 
 const maxRequestBytes = 5 * 1024 * 1024;
+const maxResponseBytes = 64 * 1024;
 const upstreamTimeoutMs = 55_000;
+const multipartBoundaryPattern = /^multipart\/form-data\s*;\s*boundary=(?:"[^"\r\n]{1,70}"|[^\s;,"]{1,70})(?:\s*;.*)?$/i;
 
 export const config = {
   api: {
@@ -20,6 +23,7 @@ export const config = {
 
 export default function handler(request: NextApiRequest, response: NextApiResponse) {
   response.setHeader('Cache-Control', 'no-store, no-transform');
+  response.setHeader('X-Content-Type-Options', 'nosniff');
 
   if (request.method !== 'POST') {
     response.setHeader('Allow', 'POST');
@@ -65,24 +69,41 @@ export default function handler(request: NextApiRequest, response: NextApiRespon
     return;
   }
 
+  if (request.headers['transfer-encoding'] !== undefined) {
+    response.status(400).json({ detail: 'Transfer-Encoding is not supported for media uploads.' });
+    return;
+  }
+
+  const contentEncoding = request.headers['content-encoding'];
+  if (contentEncoding !== undefined && (typeof contentEncoding !== 'string' || contentEncoding.trim().toLowerCase() !== 'identity')) {
+    response.status(415).json({ detail: 'Encoded media uploads are not supported.' });
+    return;
+  }
+
   const contentType = request.headers['content-type'];
-  if (!contentType?.toLowerCase().startsWith('multipart/form-data;')) {
+  if (
+    typeof contentType !== 'string'
+    || contentType.length > 256
+    || /[^\x20-\x7e]/.test(contentType)
+    || !multipartBoundaryPattern.test(contentType)
+  ) {
     response.status(415).json({ detail: 'A multipart media upload is required.' });
     return;
   }
 
-  const contentLength = Number(request.headers['content-length']);
-  if (!Number.isSafeInteger(contentLength) || contentLength <= 0) {
+  const rawContentLength = request.headers['content-length'];
+  if (typeof rawContentLength !== 'string' || !/^[1-9][0-9]{0,7}$/.test(rawContentLength)) {
     response.status(411).json({ detail: 'A valid Content-Length header is required.' });
     return;
   }
+  const contentLength = Number(rawContentLength);
   if (contentLength > maxRequestBytes) {
     response.status(413).json({ detail: 'Tutorial media requests must not exceed 5 MiB.' });
     return;
   }
 
   return new Promise<void>((resolve) => {
-    const upstreamUrl = new URL('/api/v1/admin/tutorial-media', backendUrl);
+    const upstreamUrl = new URL(`${backendUrl}/api/v1/admin/tutorial-media`);
     const transport = upstreamUrl.protocol === 'https:' ? httpsRequest : httpRequest;
     let timedOut = false;
     let finished = false;
@@ -119,20 +140,90 @@ export default function handler(request: NextApiRequest, response: NextApiRespon
         'Content-Length': contentLength,
       },
     }, (upstreamResponse) => {
-      response.statusCode = upstreamResponse.statusCode ?? 502;
-      for (const header of ['content-type', 'content-length', 'retry-after', 'x-request-id']) {
-        const value = upstreamResponse.headers[header];
-        if (value !== undefined) response.setHeader(header, value);
+      const statusCode = upstreamResponse.statusCode ?? 502;
+      if (statusCode >= 300 && statusCode < 400) {
+        upstreamResponse.resume();
+        upstreamResponse.destroy();
+        failResponse(502, 'Unexpected upstream redirect.');
+        return;
       }
-      upstreamResponse.on('error', () => {
-        response.destroy();
-        finish();
+
+      const rawRespType = upstreamResponse.headers['content-type'];
+      const respMediaType = typeof rawRespType === 'string' ? rawRespType.split(';', 1)[0].trim().toLowerCase() : '';
+      const isJson = respMediaType === 'application/json' || respMediaType === 'application/problem+json';
+      if (statusCode !== 204 && !isJson) {
+        upstreamResponse.resume();
+        upstreamResponse.destroy();
+        failResponse(502, 'The production API returned an unsupported response type.');
+        return;
+      }
+
+      const chunks: Buffer[] = [];
+      let responseBytes = 0;
+      let oversizedResponse = false;
+
+      upstreamResponse.on('data', (chunk: Buffer) => {
+        if (oversizedResponse || finished) return;
+        responseBytes += chunk.byteLength;
+        if (responseBytes > maxResponseBytes) {
+          oversizedResponse = true;
+          upstreamResponse.destroy();
+          failResponse(502, 'The production API returned an oversized response.');
+          return;
+        }
+        chunks.push(chunk);
       });
-      upstreamResponse.pipe(response);
+      upstreamResponse.on('error', () => {
+        if (!oversizedResponse) failResponse(502, 'The production API response stream failed.');
+      });
+      upstreamResponse.on('end', () => {
+        if (oversizedResponse || finished) return;
+        response.statusCode = statusCode;
+        if (statusCode !== 204 && typeof rawRespType === 'string') {
+          response.setHeader('content-type', rawRespType);
+        }
+        const requestId = upstreamResponse.headers['x-request-id'];
+        if (typeof requestId === 'string' && requestId.length <= 128 && !/[^\x20-\x7e]/.test(requestId)) {
+          response.setHeader('x-request-id', requestId);
+        }
+        const retryAfter = upstreamResponse.headers['retry-after'];
+        if ((statusCode === 429 || statusCode === 503) && typeof retryAfter === 'string' && /^[0-9]{1,6}$/.test(retryAfter)) {
+          response.setHeader('retry-after', retryAfter);
+        }
+        if (statusCode === 204) {
+          response.end();
+          return;
+        }
+        const bodyBuffer = Buffer.concat(chunks, responseBytes);
+        response.setHeader('content-length', bodyBuffer.byteLength);
+        response.end(bodyBuffer);
+      });
+    });
+
+    let uploadedBytes = 0;
+    let exceededBodyLimit = false;
+    const meter = new Transform({
+      transform(chunk: Buffer, _, callback) {
+        uploadedBytes += chunk.byteLength;
+        if (uploadedBytes > maxRequestBytes) {
+          exceededBodyLimit = true;
+          upstreamRequest.destroy();
+          request.unpipe(meter);
+          failResponse(413, 'Tutorial media requests must not exceed 5 MiB.');
+          callback(new Error('Upload exceeded maximum allowed size.'));
+          return;
+        }
+        callback(null, chunk);
+      },
+    });
+    meter.on('error', () => {
+      upstreamRequest.destroy();
+      if (!exceededBodyLimit) failResponse(400, 'The upload stream was interrupted.');
     });
 
     response.once('close', () => {
       if (!response.writableFinished) {
+        meter.destroy();
         upstreamRequest.destroy();
       }
       finish();
@@ -140,15 +231,18 @@ export default function handler(request: NextApiRequest, response: NextApiRespon
 
     wallTimer = setTimeout(() => {
       timedOut = true;
+      meter.destroy();
       upstreamRequest.destroy(new Error('Production API upload timed out.'));
       failResponse(504, 'The production API timed out while processing the upload.');
     }, upstreamTimeoutMs);
 
     upstreamRequest.setTimeout(upstreamTimeoutMs, () => {
       timedOut = true;
+      meter.destroy();
       upstreamRequest.destroy(new Error('Production API upload timed out.'));
     });
     upstreamRequest.on('error', () => {
+      if (exceededBodyLimit) return;
       failResponse(
         timedOut ? 504 : 502,
         timedOut ? 'The production API timed out while processing the upload.' : 'The production API could not be reached.',
@@ -158,20 +252,23 @@ export default function handler(request: NextApiRequest, response: NextApiRespon
       requestEnded = true;
     });
     request.on('aborted', () => {
+      meter.destroy();
       upstreamRequest.destroy();
       finish();
     });
     request.on('error', () => {
+      meter.destroy();
       upstreamRequest.destroy();
       failResponse(400, 'The upload stream was interrupted.');
     });
     request.on('close', () => {
       if (!request.complete && !requestEnded) {
+        meter.destroy();
         upstreamRequest.destroy();
         finish();
       }
     });
-    request.pipe(upstreamRequest);
+    request.pipe(meter).pipe(upstreamRequest);
   });
 }
 

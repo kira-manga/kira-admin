@@ -75,6 +75,7 @@ export function captureSessionCookies(headers: Headers): SessionCookies {
   const identities: CookieIdentity[] = [];
   for (const field of fields) {
     const part = field.trim();
+    if (!part) continue;
     const separator = part.indexOf('=');
     if (separator < 1) throw new SessionBoundaryError(400, 'Invalid request cookies.');
     const name = part.slice(0, separator);

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useActionOwner } from '@/lib/action-owner';
-import { logoutSession, sessionFetch, setSessionExpiredHandler } from '@/lib/client-api';
+import { clearLocalSession, hasLiveLocalSession, logoutSession, sessionFetch, setSessionExpiredHandler } from '@/lib/client-api';
 import { isTerminalComplaintOperation, type ComplaintOperation } from '@/lib/complaint-mutation-client';
 import type { AdminSession, NavView } from '@/lib/types';
 import { AdminShell } from './admin-shell';
@@ -24,6 +24,7 @@ export function AdminApp() {
   const [notice, setNotice] = useState('');
   const owner = useActionOwner();
   const transition = useRef(0);
+  const retiredGenerationRef = useRef<string | null>(null);
   const [complaintOperation, setComplaintOperation] = useState<ComplaintOperation | null>(null);
   const complaintOperationRef = useRef<ComplaintOperation | null>(null);
   const changeComplaintOperation = useCallback((expected: ComplaintOperation | null, next: ComplaintOperation | null) => {
@@ -74,6 +75,19 @@ export function AdminApp() {
     });
   }, [owner]);
 
+  const handleSessionExpired = useCallback((generation: string) => {
+    if (retiredGenerationRef.current === generation) return;
+    retiredGenerationRef.current = generation;
+    if (hasLiveLocalSession(generation)) {
+      logout(false);
+      return;
+    }
+    transition.current++;
+    clearLocalSession();
+    setSession(null);
+    setNotice('');
+  }, [logout]);
+
   useEffect(() => {
     if (!session) {
       setSessionExpiredHandler(null);
@@ -81,25 +95,27 @@ export function AdminApp() {
     }
     const activeGeneration = session.generation;
     setSessionExpiredHandler((generation) => {
-      if (generation === activeGeneration) logout(false);
+      if (generation === activeGeneration) handleSessionExpired(generation);
     });
     return () => setSessionExpiredHandler(null);
-  }, [session, logout]);
+  }, [session, handleSessionExpired]);
 
   if (session === undefined) return <main className="boot-screen"><div className="brand-mark">K</div><Spinner label="Opening Admin Studio" /></main>;
   if (!session) return <LoginScreen onSuccess={refreshSession} notice={notice} />;
 
+  const expireCurrentSession = () => handleSessionExpired(session.generation);
+
   return (
-    <AdminShell key={session.generation} session={session} view={view} onView={setView} onLogout={() => logout()}>
+    <AdminShell key={session.generation} session={session} view={view} onView={setView} onLogout={() => { retiredGenerationRef.current = session.generation; logout(); }}>
       {view === 'overview' ? <OverviewView onNavigate={setView} /> : null}
-      {view === 'sources' ? <SourcesView onSessionExpired={() => logout(false)} /> : null}
-      {view === 'changesets' ? <ChangesetsView onSessionExpired={() => logout(false)} /> : null}
+      {view === 'sources' ? <SourcesView onSessionExpired={expireCurrentSession} /> : null}
+      {view === 'changesets' ? <ChangesetsView onSessionExpired={expireCurrentSession} /> : null}
       {view === 'audit' ? <AuditView /> : null}
       {view === 'tutorials' ? <TutorialsView /> : null}
       {view === 'categories' ? <CategoriesView /> : null}
       {view === 'media' ? <MediaView /> : null}
       {view === 'complaints' ? <ComplaintDetailView controls={{ generation: session.generation, operation: complaintOperation,
-        changeOperation: changeComplaintOperation, onSessionExpired: () => logout(false) }} /> : null}
+        changeOperation: changeComplaintOperation, onSessionExpired: expireCurrentSession }} /> : null}
     </AdminShell>
   );
 }

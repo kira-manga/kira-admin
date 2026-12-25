@@ -184,11 +184,22 @@ export function ChangesetsView({ onSessionExpired }: { onSessionExpired?: () => 
 
   function addOperation(type: SourceChange['type']) {
     if (!open || open.value.status !== 'open' || owner.isLocked()) return;
+    let current: SourceChange[];
+    if (open.operationsText.trim() === '') {
+      current = [];
+    } else {
+      try {
+        current = parseOperations(open.operationsText, false);
+      } catch (caught) {
+        setError(caught instanceof Error ? `Fix invalid Operations JSON before adding an operation: ${caught.message}` : 'Fix invalid Operations JSON before adding an operation.');
+        return;
+      }
+    }
+    setError('');
     const first = sources.find((source) => source.engine === 'generic');
     const next: SourceChange = type === 'reorder'
       ? { type, orderedApis: [...sources].sort((a, b) => a.position - b.position).map((source) => source.api) }
       : { type, api: first?.api, ...(type === 'publish' ? { revisionNumber: first?.latestRevisionNumber ?? 1 } : {}), ...(type === 'remove' ? { confirm: first?.api } : {}) };
-    const current = parseOperations(open.operationsText, true);
     setOpen({ ...open, operationsText: JSON.stringify([...current, next], null, 2) });
   }
 
@@ -198,7 +209,7 @@ export function ChangesetsView({ onSessionExpired }: { onSessionExpired?: () => 
     <div className="view-stack">
       <section className="view-heading"><div><span className="eyebrow"><Icon name="changesets" /> ATOMIC RELEASES</span><h2>Catalog changesets</h2><p>Stage related publishes, lifecycle changes, and ordering updates. Apply validates everything first and commits one complete catalog revision—or nothing.</p></div><Button icon="plus" tone="primary" onClick={create} disabled={locked}>New changeset</Button></section>
       {message ? <div className="notice notice-success">{message}</div> : null}
-      {error ? <div className="notice notice-error">{error}</div> : null}
+      {error ? <div className="notice notice-error" role="alert">{error}</div> : null}
       {items.length === 0 && !open ? (
         <section className="panel">
           <EmptyState icon="changesets" title="No changesets yet" copy="Group catalog changes here when they must become visible together." action={<Button icon="plus" tone="primary" onClick={create} disabled={locked}>New changeset</Button>} />

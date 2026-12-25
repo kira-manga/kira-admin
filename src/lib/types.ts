@@ -15,7 +15,7 @@ export type AdminCategory = {
   slug: string;
   status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
   position: number;
-  publishedRevision: number | null;
+  publishedRevision?: number | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -25,7 +25,7 @@ export type CategoryRevision = {
   revision: number;
   label: LocalizedText;
   iconCode: string;
-  createdBy: string | null;
+  createdBy?: string | null;
   createdAt: string;
 };
 
@@ -34,17 +34,17 @@ export type AdminTutorial = {
   slug: string;
   status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
   position: number;
-  featuredPosition: number | null;
-  publishedRevision: number | null;
+  featuredPosition?: number | null;
+  publishedRevision?: number | null;
   createdAt: string;
   updatedAt: string;
 };
 
 export type MediaVariants = {
-  enLight: string | null;
-  enDark: string | null;
-  arLight: string | null;
-  arDark: string | null;
+  enLight?: string | null;
+  enDark?: string | null;
+  arLight?: string | null;
+  arDark?: string | null;
 };
 
 export type MediaSlot = {
@@ -57,8 +57,8 @@ export type TutorialStep = {
   id: string;
   title: LocalizedText;
   body: LocalizedText;
-  tip: LocalizedText | null;
-  media: MediaSlot | null;
+  tip?: LocalizedText | null;
+  media?: MediaSlot | null;
 };
 
 export type TutorialRevision = {
@@ -72,7 +72,7 @@ export type TutorialRevision = {
   level: LocalizedText;
   cover: MediaSlot;
   steps: TutorialStep[];
-  createdBy: string | null;
+  createdBy?: string | null;
   createdAt: string;
 };
 
@@ -100,11 +100,11 @@ export type SourceHead = {
   position: number;
   baseUrl: string;
   adult: boolean;
-  currentPublishedRevisionNumber: number | null;
-  latestRevisionNumber: number | null;
+  currentPublishedRevisionNumber?: number | null;
+  latestRevisionNumber?: number | null;
   createdAt: string;
   updatedAt: string;
-  publishedAt: string | null;
+  publishedAt?: string | null;
 };
 
 export type SourceOperationalMode = 'enabled' | 'disabled' | 'under_maintenance';
@@ -124,8 +124,8 @@ export type SourceRevision = {
   checksum: string;
   createdBy: string;
   createdAt: string;
-  publishedAt: string | null;
-  valid: boolean | null;
+  publishedAt?: string | null;
+  valid?: boolean | null;
 };
 
 export type SourceDraft = {
@@ -170,21 +170,21 @@ export type SourceChange = {
 export type SourceChangeset = {
   id: string;
   name: string;
-  description: string | null;
+  description?: string | null;
   operations: SourceChange[];
   status: 'open' | 'applied' | 'discarded';
   version: number;
-  appliedDocumentRevision: number | null;
+  appliedDocumentRevision?: number | null;
   createdBy: string;
   updatedBy: string;
   createdAt: string;
   updatedAt: string;
-  appliedAt: string | null;
+  appliedAt?: string | null;
 };
 
 export type AuditEntry = {
   id: number;
-  actorUserId: string | null;
+  actorUserId?: string | null;
   action: string;
   entityType: string;
   entityId: string;

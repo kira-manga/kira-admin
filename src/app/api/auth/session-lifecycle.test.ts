@@ -192,6 +192,31 @@ describe('real mounted auth handlers under reordered responses', () => {
     expect(response.headers.get('cache-control')).toBe('no-store, no-transform');
   });
 
+  it('rejects non-JSON Content-Type and non-identity Content-Encoding on login with 415 and cancels upstream error bodies unread', async () => {
+    const { POST } = await import('./login/route');
+    for (const badHeaders of [{ 'Content-Type': 'text/plain' }, { 'Content-Encoding': 'gzip' }] as HeadersInit[]) {
+      const response = await POST(new CookieJar().request('/api/auth/login', null, 'POST', badHeaders));
+      expect(response.status).toBe(415);
+      expect(response.headers.get('cache-control')).toBe('no-store, no-transform');
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const cancel = vi.fn();
+    fetchMock.mockResolvedValueOnce(new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new Uint8Array(64_000)); },
+      cancel,
+    }), { status: 401 }));
+    const failed = await POST(new CookieJar().request('/api/auth/login', null));
+    expect(failed.status).toBe(401);
+    expect(failed.headers.get('cache-control')).toBe('no-store, no-transform');
+    expect(cancel).toHaveBeenCalledOnce();
+
+    fetchMock.mockResolvedValueOnce(Response.json({ accessToken: jwt, expiresInSeconds: 3600, role: 'USER' }));
+    const nonAdmin = await POST(new CookieJar().request('/api/auth/login', null));
+    expect(nonAdmin.status).toBe(403);
+    expect(nonAdmin.headers.get('cache-control')).toBe('no-store, no-transform');
+  });
+
   it('keeps a delayed old-session issuance unselected and unusable under the new G', async () => {
     const jar = new CookieJar();
     const first = await login(jar);
@@ -282,6 +307,7 @@ describe('exact mounted source-consumption recognition', () => {
     const proof = issueAdminProof(session, proofToken, 'source-admin-mutation', new Date(Date.now() + 300_000).toISOString(), null);
     const headers = signedRequestHeaders(session, [proof]);
     fetchMock.mockResolvedValue(new Response(status === 204 ? null : '{}', { status, headers: {
+      ...(status === 204 ? {} : { 'Content-Type': 'application/json' }),
       'X-Kira-Admin-Step-Up-Consumed': 'true', 'X-Kira-Admin-Step-Up-Consumed-Grant-Id': grantId,
       Location: 'https://other.example.test/private',
     } }));

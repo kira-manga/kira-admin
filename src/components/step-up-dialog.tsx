@@ -1,11 +1,12 @@
 'use client';
 
-import { FormEvent, useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
 import { useActionOwner } from '@/lib/action-owner';
 import { ApiError } from '@/lib/client-api';
 import { verifyProtectedAction } from '@/lib/step-up';
 import type { StepUpApproval, StepUpScope } from '@/lib/step-up-contract';
+import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { Button, Field, Input } from './ui';
 
 type StepUpDialogProps = { action: string; scope?: StepUpScope; onCancel: () => void; onApproved: (approval: StepUpApproval) => Promise<void>; onSessionExpired?: () => void };
@@ -20,6 +21,9 @@ function StepUpDialogSession({ action, scope, onCancel, onApproved, onSessionExp
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const owner = useActionOwner();
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useDialogFocusTrap(dialogRef, true);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -66,8 +70,8 @@ function StepUpDialogSession({ action, scope, onCancel, onApproved, onSessionExp
   }, [busy, cancel]);
 
   return (
-    <div className="modal-layer" role="dialog" aria-modal="true" aria-label="Confirm protected action">
-      <button className="modal-scrim" type="button" onClick={cancel} disabled={busy} aria-label="Cancel" />
+    <div ref={dialogRef} className="modal-layer" role="dialog" aria-modal="true" aria-label="Confirm protected action">
+      <button className="modal-scrim" type="button" tabIndex={-1} onClick={cancel} disabled={busy} aria-label="Cancel" />
       <form className="modal-card compact" onSubmit={submit}>
         <div className="modal-heading"><div><span>SECURITY CHECK</span><h3>Confirm {action}</h3></div></div>
         <p className="modal-copy">Enter your administrator password. The one-time approval expires quickly and is never exposed to browser JavaScript.</p>

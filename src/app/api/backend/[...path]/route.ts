@@ -182,17 +182,15 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
     );
   }
 
-  const responseHeaders = new Headers();
-  for (const name of ['content-type', 'etag', 'cache-control']) {
-    const value = upstream.headers.get(name);
-    if (value) responseHeaders.set(name, value);
-  }
+  const responseHeaders = new Headers({
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  const etag = upstream.headers.get('etag');
+  if (etag) responseHeaders.set('etag', etag);
   const retryAfter = upstream.headers.get('retry-after');
   if ((upstream.status === 429 || upstream.status === 503) && retryAfter !== null && /^[0-9]{1,6}$/.test(retryAfter)) {
     responseHeaders.set('Retry-After', retryAfter);
-  }
-  if (!responseHeaders.has('cache-control')) {
-    responseHeaders.set('Cache-Control', 'no-store');
   }
   if (request.method === 'GET' && upstream.ok) {
     const maximum = historyCursorMaximum(path);
@@ -204,6 +202,20 @@ async function proxy(request: Request, context: { params: Promise<{ path: string
       responseHeaders.set(historyCursorHeader, cursor);
     }
   }
+  if (upstream.status === 204 || upstream.status === 304) {
+    void upstream.body?.cancel().catch(() => {});
+    return new NextResponse(null, { status: upstream.status, headers: responseHeaders });
+  }
+  const rawContentType = upstream.headers.get('content-type');
+  const mediaType = rawContentType?.split(';', 1)[0].trim().toLowerCase() ?? '';
+  if (mediaType !== 'application/json' && mediaType !== 'application/problem+json') {
+    void upstream.body?.cancel().catch(() => {});
+    return NextResponse.json(
+      { detail: 'The production API returned an unsupported response type.' },
+      { status: 502, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } },
+    );
+  }
+  responseHeaders.set('content-type', rawContentType!);
   const response = new NextResponse(upstream.body, { status: upstream.status, headers: responseHeaders });
   // These exact backend handlers consume source approval before a direct 200. All other
   // outcomes (including ambiguous post-consumption failures) retain only the captured P.

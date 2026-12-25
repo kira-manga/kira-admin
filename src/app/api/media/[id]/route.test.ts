@@ -162,4 +162,26 @@ describe('real media GET cache-policy passthrough', () => {
     expect(jpeg.headers.get('content-type')).toBe('image/jpeg');
     expect(jpeg.headers.get('cache-control')).toBe('no-store');
   });
+
+  it.each([
+    [401, 401],
+    [403, 403],
+    [404, 404],
+    [500, 502],
+  ] as const)('sanitizes non-200 upstream HTTP %i to %i JSON with no-store, no-transform and cancels body unread', async (upstreamStatus, expectedStatus) => {
+    const { GET } = await import('./route');
+    const cancel = vi.fn();
+    fetchMock.mockResolvedValueOnce(new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new TextEncoder().encode('<html><body>private error</body></html>')); },
+      cancel,
+    }), { status: upstreamStatus, headers: { 'Content-Type': 'text/html' } }));
+    const response = await GET(new Request(`https://admin.example.test/api/media/${mediaId}?sessionGeneration=${session.generation}`, {
+      headers: signedRequestHeaders(session),
+    }), { params: Promise.resolve({ id: mediaId }) });
+    expect(response.status).toBe(expectedStatus);
+    expect(response.headers.get('cache-control')).toBe('no-store, no-transform');
+    expect(response.headers.get('content-type')).toContain('application/json');
+    expect(await response.text()).not.toContain('private error');
+    expect(cancel).toHaveBeenCalledOnce();
+  });
 });
