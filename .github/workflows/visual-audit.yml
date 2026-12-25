@@ -1,0 +1,98 @@
+name: Visual Audit
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kira-admin-visual-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  visual-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Install Noto fonts for Arabic RTL rendering
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-core
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Build production bundle
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: npm run build
+
+      - name: Install isolated Playwright Chromium in /tmp/pw
+        run: |
+          mkdir -p /tmp/pw
+          npm --prefix /tmp/pw install --no-save playwright@1.52.0
+          /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Capture 100% visual audit screenshots against mock backend
+        env:
+          TZ: UTC
+          NEXT_TELEMETRY_DISABLED: "1"
+          KIRA_BACKEND_URL: http://127.0.0.1:18081
+          KIRA_ADMIN_ORIGIN: http://localhost:3100
+          KIRA_ADMIN_TRUSTED_INGRESS: "false"
+          KIRA_ADMIN_SESSION_SECRET: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/visual-audit
+          cp -r .next/static .next/standalone/.next/static
+          node scripts/visual/mock-backend.mjs > artifacts/visual-audit/mock-backend.log 2>&1 &
+          MOCK_PID=$!
+          NODE_ENV=production HOSTNAME=127.0.0.1 PORT=3100 node .next/standalone/server.js > artifacts/visual-audit/next-server.log 2>&1 &
+          NEXT_PID=$!
+          cleanup() {
+            kill "$NEXT_PID" "$MOCK_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18081/__health >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18081/__health >/dev/null
+
+          for _ in $(seq 1 60); do
+            if curl -fsS http://localhost:3100/ >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://localhost:3100/ >/dev/null
+
+          NODE_PATH=/tmp/pw/node_modules node scripts/visual/capture.mjs
+
+      - name: Upload visual audit screenshots and manifest
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: kira-admin-visual-audit
+          path: artifacts/visual-audit
+          retention-days: 7
+          if-no-files-found: error
