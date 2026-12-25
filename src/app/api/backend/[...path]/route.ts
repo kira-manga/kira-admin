@@ -51,12 +51,20 @@ async function readBoundedBody(
     cancelled = true;
     return reader.cancel().catch(() => {});
   };
-  const onAbort = () => { void cancelReader(); };
+  let abortReject: ((reason?: unknown) => void) | null = null;
+  const abortedPromise = new Promise<never>((_, reject) => {
+    abortReject = reject;
+  });
+  abortedPromise.catch(() => {});
+  const onAbort = () => {
+    void cancelReader();
+    abortReject?.(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+  };
   signal.addEventListener('abort', onAbort, { once: true });
   try {
     while (true) {
       signal.throwIfAborted();
-      const { done, value } = await reader.read();
+      const { done, value } = await Promise.race([reader.read(), abortedPromise]);
       signal.throwIfAborted();
       if (done) {
         completed = true;

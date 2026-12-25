@@ -151,13 +151,13 @@ describe('backend BFF proxy traversal, body cap, and response header hardening',
       },
       cancel,
     });
-    const request = new Request(`${adminOrigin}/api/backend/${path.join('/')}`, {
+    const request = {
+      url: `${adminOrigin}/api/backend/${path.join('/')}`,
       method: 'PUT',
-      headers: signedRequestHeaders(session, [], { 'Content-Type': 'application/json' }),
+      headers: new Headers(signedRequestHeaders(session, [], { 'Content-Type': 'application/json' })),
       body,
       signal: controller.signal,
-      duplex: 'half',
-    } as RequestInit);
+    } as unknown as Request;
 
     const pending = PUT(request, { params: Promise.resolve({ path }) });
     await pulling;

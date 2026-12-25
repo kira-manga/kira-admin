@@ -237,7 +237,7 @@ async function main() {
       await page.click('button:has-text("New tutorial")');
       await page.waitForSelector('[role="dialog"][aria-label="Create a tutorial"]', { timeout: 10_000 });
       await capture(desktop, '12-tutorials-create-modal-desktop', { route: '#tutorials/create', fullPage: false });
-      await page.click('[role="dialog"] button[aria-label="Close dialog"]');
+      await page.click('[role="dialog"] .modal-card button[aria-label="Close dialog"]');
       await page.waitForFunction(() => !document.querySelector('[aria-label="Create a tutorial"]'), { timeout: 5_000 });
 
       await page.click('button:has-text("Create revision")');
@@ -276,13 +276,13 @@ async function main() {
       await page.click('button:has-text("New category")');
       await page.waitForSelector('[role="dialog"][aria-label="Create a category"]', { timeout: 10_000 });
       await capture(desktop, '18-categories-create-modal-desktop', { route: '#categories/create', fullPage: false });
-      await page.click('[role="dialog"] button[aria-label="Close dialog"]');
+      await page.click('[role="dialog"] .modal-card button[aria-label="Close dialog"]');
       await page.waitForFunction(() => !document.querySelector('[aria-label="Create a category"]'), { timeout: 5_000 });
 
       await page.click('button:has-text("New revision")');
       await page.waitForSelector('[role="dialog"][aria-label^="New revision for"]', { timeout: 10_000 });
       await capture(desktop, '19-categories-revision-modal-desktop', { route: '#categories/revision', fullPage: false });
-      await page.click('[role="dialog"] button[aria-label="Close dialog"]');
+      await page.click('[role="dialog"] .modal-card button[aria-label="Close dialog"]');
       await page.waitForFunction(() => !document.querySelector('[aria-label^="New revision for"]'), { timeout: 5_000 });
 
       // Media (populated 4-col grid with real PNGs)
