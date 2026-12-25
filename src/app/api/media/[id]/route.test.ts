@@ -118,4 +118,48 @@ describe('real media GET cache-policy passthrough', () => {
     controller.abort();
     expect(passedSignal?.aborted).toBe(true);
   });
+
+  it.each([
+    '------------------------------------',
+    'b6d2ae21-1fab-4db6-9abf-7fb9a5e50cf1'.toUpperCase(),
+    'not-a-uuid',
+  ])('rejects non-canonical media id %s with 400 before calling upstream', async (invalidId) => {
+    const { GET } = await import('./route');
+    const response = await GET(new Request(`https://admin.example.test/api/media/${invalidId}?sessionGeneration=${session.generation}`, {
+      headers: signedRequestHeaders(session),
+    }), { params: Promise.resolve({ id: invalidId }) });
+
+    expect(response.status).toBe(400);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rejects 3xx upstream redirects and disallowed 200 content types with 502, and defaults absent Cache-Control to no-store', async () => {
+    const { GET } = await import('./route');
+
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 302, headers: { Location: 'https://evil.example.test/x.png' } }));
+    const redirected = await GET(new Request(`https://admin.example.test/api/media/${mediaId}?sessionGeneration=${session.generation}`, {
+      headers: signedRequestHeaders(session),
+    }), { params: Promise.resolve({ id: mediaId }) });
+    expect(redirected.status).toBe(502);
+    expect(redirected.headers.get('cache-control')).toBe('no-store');
+    expect(redirected.headers.get('location')).toBeNull();
+
+    for (const badType of ['image/svg+xml', 'text/html; charset=utf-8', 'application/octet-stream']) {
+      fetchMock.mockResolvedValueOnce(new Response('<svg/>', { status: 200, headers: { 'Content-Type': badType } }));
+      const rejected = await GET(new Request(`https://admin.example.test/api/media/${mediaId}?sessionGeneration=${session.generation}`, {
+        headers: signedRequestHeaders(session),
+      }), { params: Promise.resolve({ id: mediaId }) });
+      expect(rejected.status).toBe(502);
+      expect(rejected.headers.get('cache-control')).toBe('no-store');
+    }
+
+    fetchMock.mockResolvedValueOnce(new Response(mediaBytes, { status: 200, headers: { 'Content-Type': 'image/jpeg' } }));
+    const jpeg = await GET(new Request(`https://admin.example.test/api/media/${mediaId}?sessionGeneration=${session.generation}`, {
+      headers: signedRequestHeaders(session),
+    }), { params: Promise.resolve({ id: mediaId }) });
+    expect(jpeg.status).toBe(200);
+    expect(jpeg.headers.get('content-type')).toBe('image/jpeg');
+    expect(jpeg.headers.get('cache-control')).toBe('no-store');
+  });
 });

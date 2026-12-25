@@ -7,8 +7,8 @@ const csrfHeader = 'x-kira-csrf';
 
 export async function requireSameOrigin(request: Request) {
   const origin = request.headers.get('origin');
-  const expected = adminOrigin || new URL(request.url).origin;
-  if (!origin || origin !== expected || request.headers.get('sec-fetch-site') === 'cross-site') {
+  const expected = adminOrigin || (process.env.NODE_ENV !== 'production' ? new URL(request.url).origin : '');
+  if (!origin || !expected || origin !== expected || request.headers.get('sec-fetch-site') === 'cross-site') {
     return Response.json({ detail: 'Cross-site request rejected.' }, { status: 403 });
   }
   return null;

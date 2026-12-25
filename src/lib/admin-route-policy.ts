@@ -90,6 +90,7 @@ export function adminRouteAllowed(path: string[], method: string) {
 
   if (path[0] === 'source-changesets') {
     if (path.length === 1) return method === 'GET' || method === 'POST';
+    if (path[1].length !== 36 || !canonicalUuid.test(path[1])) return false;
     if (path.length === 2) return method === 'GET' || method === 'PUT' || method === 'DELETE';
     if (path.length === 3 && (path[2] === 'validate' || path[2] === 'apply')) return method === 'POST';
     return false;

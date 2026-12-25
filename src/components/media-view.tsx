@@ -12,6 +12,7 @@ export function MediaView() {
   const [media, setMedia] = useState<TutorialMedia[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const [uploadName, setUploadName] = useState('');
   const [dragging, setDragging] = useState(false);
@@ -42,10 +43,13 @@ export function MediaView() {
   }
 
   async function remove(item: TutorialMedia) {
+    if (deletingId !== null || uploading) return;
     if (!window.confirm(`Delete media ${item.id}? Referenced media cannot be deleted.`)) return;
+    setDeletingId(item.id);
     setError(''); setMessage('');
     try { await apiFetch(`tutorial-media/${item.id}`, { method: 'DELETE' }); setMessage('Media deleted.'); await load(); }
     catch (caught) { setError((caught as Error).message); }
+    finally { setDeletingId(null); }
   }
 
   function drop(event: DragEvent) { event.preventDefault(); setDragging(false); void upload(event.dataTransfer.files[0]); }
@@ -70,7 +74,7 @@ export function MediaView() {
           <article key={item.id} className="media-card">
             <div className="media-preview"><Image src={adminMediaUrl(item.id)} alt="Tutorial media preview" width={item.width} height={item.height} unoptimized /><span className={item.published ? 'media-live' : 'media-draft'}>{item.published ? 'IN USE' : 'AVAILABLE'}</span></div>
             <div className="media-info"><div><strong>{item.width} × {item.height}</strong><span>{item.contentType.replace('image/', '').toUpperCase()} · {(item.byteSize / 1024).toFixed(0)} KB</span></div><code title={item.id}>{item.id.slice(0, 8)}</code></div>
-            <div className="media-foot"><small>{formatDate(item.createdAt)}</small><button type="button" onClick={() => void remove(item)} title="Delete media" aria-label={`Delete media ${item.id.slice(0, 8)}`}><Icon name="trash" /></button></div>
+            <div className="media-foot"><small>{formatDate(item.createdAt)}</small><button type="button" disabled={deletingId !== null || uploading} onClick={() => void remove(item)} title="Delete media" aria-label={`Delete media ${item.id.slice(0, 8)}`}><Icon name="trash" /></button></div>
           </article>
         ))}</div> : <EmptyState icon="media" title="No screenshots yet" copy="Upload the first visual asset for your tutorial library." action={<Button tone="primary" icon="upload" onClick={() => inputRef.current?.click()}>Upload media</Button>} />}
       </section>

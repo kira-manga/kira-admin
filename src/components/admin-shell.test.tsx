@@ -15,11 +15,13 @@ describe('live catalog link', () => {
         <p>Workspace</p>
       </AdminShell>,
     );
-    const anchor = html.match(/<a\b[^>]*>View live catalog[\s\S]*?<\/a>/)?.[0];
+    const anchor = html.match(/<a\b[^>]*>[\s\S]*?View live catalog[\s\S]*?<\/a>/)?.[0];
     expect(anchor).toBeDefined();
     expect(anchor).toContain('href="/api/catalog/manifest"');
     expect(anchor).toContain('target="_blank"');
     expect(anchor).toContain('rel="noopener noreferrer"');
+    expect(anchor).toContain('aria-label="View live catalog"');
+    expect(anchor).toContain('<span>View live catalog</span>');
     expect(html).not.toContain('api.kiramanga.me');
     expect(html).not.toContain('/api/v1/source-config/catalog');
     expect(html).toContain('aria-current="page"');

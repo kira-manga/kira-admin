@@ -70,26 +70,28 @@ export function ComplaintStatsView({ generation, dataScopeId, disabled, onSessio
     <div className="panel-heading"><div><h3>Scope statistics</h3>
       <p>Unfiltered snapshot of currently visible complaints in the TEST scope above, not the current search page or filters. Loading statistics does not activate backend APIs.</p>
     </div></div>
-    <div style={{ padding: '1.25rem' }}>
-      <Button type="button" tone="primary" disabled={disabled || loading} onClick={() => { void load(); }}>Load scope statistics</Button>
-      {loading ? <Button type="button" onClick={cancel}>Cancel statistics</Button> : null}
+    <div className="complaint-panel">
+      <div className="complaint-actions">
+        <Button type="button" tone="primary" disabled={disabled || loading} onClick={() => { void load(); }}>Load scope statistics</Button>
+        {loading ? <Button type="button" onClick={cancel}>Cancel statistics</Button> : null}
+      </div>
       <div aria-live="polite" aria-atomic="true">
         {loading ? <Spinner label="Loading complaint statistics" /> : null}
         {error ? <p role="alert" className="notice notice-error">{error}</p> : null}
       </div>
-      {stats ? <section aria-label="Complaint statistics result">
+      {stats ? <section className="complaint-stats-result" aria-label="Complaint statistics result">
         <h4 ref={heading} tabIndex={-1}>Total visible rows: {stats.total}</h4>
         <p>Snapshot scope: <bdi>{stats.dataScopeId}</bdi>. Load again explicitly to refresh; counts are not ongoing estimates or permission to moderate.</p>
         {stats.total === '0' ? <p>No currently visible complaints in this scope.</p> : null}
         <div className="form-grid">
-          <section aria-label="Counts by status"><h4>By status</h4><dl>{stats.byStatus.map(({ status, count }) => <div key={status}><dt>{status}</dt><dd>{count}</dd></div>)}</dl></section>
-          <section aria-label="Counts by type"><h4>By type</h4><dl>{stats.byType.map(({ type, count }) => <div key={type ?? 'notice-not-applicable'}><dt>{type ?? 'Not applicable (NOTICE)'}</dt><dd>{count}</dd></div>)}</dl></section>
-          <section aria-label="Counts by ownership"><h4>By ownership</h4><dl>{stats.byOwnership.map(({ ownership, count }) => <div key={ownership}><dt>{ownership}</dt><dd>{count}</dd></div>)}</dl></section>
+          <section className="complaint-stats-card" aria-label="Counts by status"><h4>By status</h4><dl className="complaint-stats-list">{stats.byStatus.map(({ status, count }) => <div key={status}><dt>{status}</dt><dd>{count}</dd></div>)}</dl></section>
+          <section className="complaint-stats-card" aria-label="Counts by type"><h4>By type</h4><dl className="complaint-stats-list">{stats.byType.map(({ type, count }) => <div key={type ?? 'notice-not-applicable'}><dt>{type ?? 'Not applicable (NOTICE)'}</dt><dd>{count}</dd></div>)}</dl></section>
+          <section className="complaint-stats-card" aria-label="Counts by ownership"><h4>By ownership</h4><dl className="complaint-stats-list">{stats.byOwnership.map(({ ownership, count }) => <div key={ownership}><dt>{ownership}</dt><dd>{count}</dd></div>)}</dl></section>
         </div>
-        <section aria-label="Counts by app version">
+        <section className="complaint-stats-card" aria-label="Counts by app version">
           <h4>Top app versions</h4>
           <p>At most 50 observed keys, ranked by row count then null first and UTF-8 byte order. Unreported may be in the remainder; it is distinct from every literal string.</p>
-          <dl>{stats.appVersions.buckets.map(({ appVersion, count }) => <div key={appVersion === null ? 'null-key' : `string:${appVersion}`} style={{ minWidth: 0 }}>
+          <dl className="complaint-stats-list">{stats.appVersions.buckets.map(({ appVersion, count }) => <div key={appVersion === null ? 'null-key' : `string:${appVersion}`} style={{ minWidth: 0 }}>
             <dt>{appVersion === null ? 'Unreported (null key)' : <>String “<bdi dir="auto" style={textStyle}>{visibleComplaintText(appVersion)}</bdi>”{appVersion === '' ? ' (empty)' : ''}</>}</dt><dd>{count}</dd>
           </div>)}
             <div><dt>Other versions (rows, not groups)</dt><dd>{stats.appVersions.otherCount}</dd></div>

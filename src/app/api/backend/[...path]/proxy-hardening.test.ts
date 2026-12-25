@@ -136,4 +136,38 @@ describe('backend BFF proxy traversal, body cap, and response header hardening',
       expect(res.headers.get('retry-after')).toBe(expected);
     }
   });
+
+  it('aborts a stalled request body read via the shared request signal and cancels the stream before upstream', async () => {
+    const { PUT } = await import('./route');
+    const path = ['sources', 'Azora', 'editor-draft'];
+    const controller = new AbortController();
+    const cancel = vi.fn();
+    let startedPull!: () => void;
+    const pulling = new Promise<void>((resolve) => { startedPull = resolve; });
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull() {
+          startedPull();
+        },
+        cancel,
+      },
+      { highWaterMark: 0 },
+    );
+    const request = {
+      url: `${adminOrigin}/api/backend/${path.join('/')}`,
+      method: 'PUT',
+      headers: new Headers(signedRequestHeaders(session, [], { 'Content-Type': 'application/json' })),
+      body,
+      signal: controller.signal,
+    } as unknown as Request;
+
+    const pending = PUT(request, { params: Promise.resolve({ path }) });
+    await pulling;
+    controller.abort();
+    const response = await pending;
+    expect(response.status).toBe(400);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

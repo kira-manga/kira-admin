@@ -277,14 +277,16 @@ export function ComplaintDetailView({ controls }: { controls?: ComplaintDetailCo
   return (
     <div className="view-stack">
       <section className="view-heading"><div><h2>Complaint detail</h2><p>{controls ? 'TEST search, detail, single-complaint moderation and atomic status/delete batches. ' : 'Read-only TEST lookup. '}Use the configured TEST scope and a known complaint ID{controls ? ', or search below' : ''}. The backend enforces availability and access; this screen does not activate complaint APIs.</p></div></section>
-      <form className="panel" onSubmit={(event) => { void lookup(event); }}>
+      <form className="panel complaint-panel" onSubmit={(event) => { void lookup(event); }}>
         <Field label="TEST data scope ID" hint="Canonical UUID v4 supplied by the TEST environment owner.">
           <Input name="dataScopeId" value={scope} required maxLength={36} disabled={Boolean(operation)} autoComplete="off" autoCapitalize="none" spellCheck={false} onChange={(event) => { if (!operation) { invalidate(); setScope(event.target.value); } }} />
         </Field>
         <Field label="Complaint ID">
           <Input name="complaintId" value={id} required maxLength={36} disabled={Boolean(operation)} autoComplete="off" autoCapitalize="none" spellCheck={false} onChange={(event) => { if (!operation) { invalidate(); setId(event.target.value); } }} />
         </Field>
-        <Button type="submit" tone="primary" disabled={loading || Boolean(operation)}>Load detail</Button>
+        <div className="complaint-actions">
+          <Button type="submit" tone="primary" disabled={loading || Boolean(operation)}>Load detail</Button>
+        </div>
       </form>
       {controls && !operation ? <ComplaintSearchView key={`${controls.generation}:${scope}`} generation={controls.generation} dataScopeId={scope}
         disabled={loading} onSessionExpired={controls.onSessionExpired} onPrepareBatch={prepareBatch}
@@ -299,7 +301,7 @@ export function ComplaintDetailView({ controls }: { controls?: ComplaintDetailCo
         {loading ? <Spinner label="Loading complaint detail" /> : null}
         {error ? <p role="alert" className="notice notice-error">{error}</p> : null}
       </div>
-      {operation ? <section className="panel" aria-label="Retained complaint operation">
+      {operation ? <section className="panel complaint-panel" aria-label="Retained complaint operation">
         {!ownsOperation ? <p role="alert">{operation.phase === 'prepared'
           ? 'An unsent preparation from a previous session is non-sendable and is not rebound to this login.'
           : 'An operation from a previous session is retained and non-sendable. It is not canceled or rebound to this login. Tab loss cannot recover it; do not assume non-execution.'}</p> : <>
@@ -315,10 +317,10 @@ export function ComplaintDetailView({ controls }: { controls?: ComplaintDetailCo
             </li>)}</ol>
             {operation.request.action === 'STATUS' ? <p>No deletion or closure. Retry retains every original tag; no target is silently skipped or repaired.</p>
               : <p className="notice notice-warning">Permanently delete exactly these captured reports/replies. No unselected child, installation or credentials are deleted. After authorization this is irreversible and cannot be canceled. Unknown outcomes retain every original target, tag and key, never a repaired subset.</p>}
-            {operation.request.action === 'DELETE' && operation.phase === 'prepared' ? <>
+            {operation.request.action === 'DELETE' && operation.phase === 'prepared' ? <div className="complaint-actions">
               <Button tone="danger" onClick={() => setConfirmation(operation)}>Confirm permanent deletion of all captured complaints</Button>
               <Button onClick={() => cancelPreparation(operation)}>Cancel unsent delete batch</Button>
-            </> : null}
+            </div> : null}
           </> : null}
           {operation.request.method === 'DELETE' ? <>
             <p className="notice notice-warning">Permanent single deletion only; no cascade. Authorization cannot be canceled by leaving this view or by a later edit.</p>
@@ -329,34 +331,42 @@ export function ComplaintDetailView({ controls }: { controls?: ComplaintDetailCo
               <dt>Original key</dt><dd>{operation.request.headers['X-Kira-Idempotency-Key']}</dd>
             </dl>
           </> : null}
-          {operation.phase === 'prepared' && !(operation.request.method === 'POST' && operation.request.action === 'DELETE') ? <>
+          {operation.phase === 'prepared' && !(operation.request.method === 'POST' && operation.request.action === 'DELETE') ? <div className="complaint-actions">
             <Button onClick={() => setConfirmation(operation)}>Confirm original operation</Button>
             <Button onClick={() => cancelPreparation(operation)}>Cancel unsent preparation</Button>
-          </> : operation.phase === 'settled' && !terminal(operation) ? <>
+          </div> : operation.phase === 'settled' && !terminal(operation) ? <div className="complaint-actions">
             <Button onClick={() => { void send(operation); }}>Retry original operation without new proof</Button>
             {operation.outcome?.kind === 'step-up-required' ? <Button onClick={() => setConfirmation(operation)}>Approve original operation</Button> : null}
-          </> : null}
+          </div> : null}
           {confirmedDeletion(operation) ? <>
-            <Button onClick={reviewTerminalSelection}>Review confirmed deletion</Button>
+            <div className="complaint-actions">
+              <Button onClick={reviewTerminalSelection}>Review confirmed deletion</Button>
+            </div>
             {reviewed === operation ? <>
               <p role="note">This verified deletion applies only to the captured target and scope above. Clearing it is local review, not another backend request.</p>
-              <Button onClick={clearReviewedSelection}>Clear confirmed deletion and return to selection</Button>
+              <div className="complaint-actions">
+                <Button onClick={clearReviewedSelection}>Clear confirmed deletion and return to selection</Button>
+              </div>
             </> : null}
           </> : confirmedBatch(operation) ? <>
-            <Button onClick={reviewTerminalSelection}>{operation.request.method === 'POST' && operation.request.action === 'DELETE' ? 'Review terminal delete batch' : 'Review terminal status batch'}</Button>
+            <div className="complaint-actions">
+              <Button onClick={reviewTerminalSelection}>{operation.request.method === 'POST' && operation.request.action === 'DELETE' ? 'Review terminal delete batch' : 'Review terminal status batch'}</Button>
+            </div>
             {reviewed === operation ? <>
               <p role="note">Review the complete captured batch above. Clearing this verified terminal result is local only; any new intent must start from a fresh page.</p>
-              <Button onClick={clearReviewedSelection}>Clear reviewed batch and return to selection</Button>
+              <div className="complaint-actions">
+                <Button onClick={clearReviewedSelection}>Clear reviewed batch and return to selection</Button>
+              </div>
             </> : null}
-          </> : terminal(operation) && operation.request.method !== 'POST' ? <>
+          </> : terminal(operation) && operation.request.method !== 'POST' ? <div className="complaint-actions">
             <Button disabled={loading} onClick={() => { if (operation.request.method !== 'POST') void load(operation.request.targetId, operation.request.dataScopeId, operation); }}>Reload target to review</Button>
             {reviewed === operation ? <Button onClick={startReviewedIntent}>Start new intent from reviewed detail (discard prior draft)</Button> : null}
-          </> : null}
+          </div> : null}
           <details><summary>Inspect retained original body</summary><pre dir="auto" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', unicodeBidi: 'isolate' }}>{operation.request.method === 'DELETE' ? 'No request body (single DELETE).' : visibleComplaintText(operation.request.body)}</pre></details>
           <p>Retained only in this application&apos;s memory. Signing out or losing the tab does not establish an outcome; no cross-session or durable recovery is provided.</p>
         </>}
       </section> : null}
-      {item ? <article className="panel" aria-label="Complaint detail result" tabIndex={-1} ref={detailResult}>
+      {item ? <article className="panel complaint-panel" aria-label="Complaint detail result" tabIndex={-1} ref={detailResult}>
         <h3>{complaintText(item.kind === 'NOTICE' ? 'System notice' : item.subject ?? 'Notice reply')}</h3>
         <StatusBadge status={item.status} />
         <dl>
@@ -385,7 +395,7 @@ export function ComplaintDetailView({ controls }: { controls?: ComplaintDetailCo
         </> : null}
         {!controls || item.kind === 'NOTICE' ? <p>Read-only. Editing, status changes, closure and deletion are not available.</p> : null}
       </article> : null}
-      {controls && operation?.request.method !== 'POST' && !confirmedDeletion(operation) && editorBase?.generation === controls.generation && editorBase.detail.moderationTarget ? <fieldset key={editorRevision} disabled={Boolean(operation)} style={{ border: 0, padding: 0, minWidth: 0 }}>
+      {controls && operation?.request.method !== 'POST' && !confirmedDeletion(operation) && editorBase?.generation === controls.generation && editorBase.detail.moderationTarget ? <fieldset key={editorRevision} disabled={Boolean(operation)} className="complaint-editor-group">
         <ComplaintContentEditor snapshot={editorBase.detail.contentSnapshot} idempotencyKey={editorKey} onPrepared={(capture) => prepare(prepareComplaintContentRequest(capture, editorBase.dataScopeId))} />
         <ComplaintModerationEditor target={editorBase.detail.moderationTarget} dataScopeId={editorBase.dataScopeId} idempotencyKey={editorKey} onPrepared={prepare} />
       </fieldset> : null}

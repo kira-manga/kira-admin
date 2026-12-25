@@ -3,10 +3,12 @@ import { readAdminSession, sessionFailure } from '@/lib/server-session';
 import { isSessionSelector, mediaGenerationQuery, sessionGenerationHeader } from '@/lib/session-contract';
 
 const upstreamTimeoutMs = 15_000;
+const canonicalUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const allowedMediaTypes = new Set(['image/jpeg', 'image/png']);
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   const { id } = await context.params;
-  if (!/^[0-9a-f-]{36}$/i.test(id)) return Response.json({ detail: 'Invalid media id.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
+  if (id.length !== 36 || !canonicalUuid.test(id)) return Response.json({ detail: 'Invalid media id.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
   const query = new URL(request.url).search;
   const header = request.headers.get(sessionGenerationHeader);
   const generation = query ? query.slice(`?${mediaGenerationQuery}=`.length) : header;
@@ -30,10 +32,24 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       { status: timedOut ? 504 : 502, headers: { 'Cache-Control': 'no-store' } },
     );
   }
+  if (upstream.redirected || (upstream.status >= 300 && upstream.status < 400)) {
+    void upstream.body?.cancel().catch(() => {});
+    return Response.json({ detail: 'Unexpected media redirect.' }, { status: 502, headers: { 'Cache-Control': 'no-store' } });
+  }
+  if (upstream.status === 200) {
+    const mediaType = upstream.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() ?? '';
+    if (!allowedMediaTypes.has(mediaType)) {
+      void upstream.body?.cancel().catch(() => {});
+      return Response.json({ detail: 'Unsupported media content type.' }, { status: 502, headers: { 'Cache-Control': 'no-store' } });
+    }
+  }
   const headers = new Headers();
   for (const name of ['content-type', 'content-length', 'etag', 'cache-control']) {
     const value = upstream.headers.get(name);
     if (value) headers.set(name, value);
+  }
+  if (!headers.has('cache-control')) {
+    headers.set('Cache-Control', 'no-store');
   }
   return new Response(upstream.body, { status: upstream.status, headers });
 }

@@ -199,17 +199,23 @@ export function ChangesetsView({ onSessionExpired }: { onSessionExpired?: () => 
       <section className="view-heading"><div><span className="eyebrow"><Icon name="changesets" /> ATOMIC RELEASES</span><h2>Catalog changesets</h2><p>Stage related publishes, lifecycle changes, and ordering updates. Apply validates everything first and commits one complete catalog revision—or nothing.</p></div><Button icon="plus" tone="primary" onClick={create} disabled={locked}>New changeset</Button></section>
       {message ? <div className="notice notice-success">{message}</div> : null}
       {error ? <div className="notice notice-error">{error}</div> : null}
-      <section className="manager-grid">
-        <div className="panel manager-list"><div className="entity-list">{items.map((item) => <button type="button" className={`source-row${open?.value.id === item.id ? ' selected' : ''}`} key={item.id} disabled={locked} onClick={() => select(item.id)}><span className="source-position"><Icon name="changesets" /></span><div><strong>{item.name}</strong><small>{item.operations.length} operations · {formatDate(item.updatedAt)}</small></div><StatusBadge status={item.status} /></button>)}</div></div>
-        <div className="panel changeset-editor">
-          {open ? <><div className="detail-hero"><div><span className="eyebrow">{open.etag}</span><h3>{open.value.name}</h3><p>Last changed {formatDate(open.value.updatedAt)}</p></div><StatusBadge status={open.value.status} /></div>
-            <div className="changeset-form"><Field label="Name"><Input value={open.value.name} disabled={locked || open.value.status !== 'open'} onChange={(event) => updateMetadata('name', event.target.value)} /></Field><Field label="Description"><Input value={open.value.description ?? ''} disabled={locked || open.value.status !== 'open'} onChange={(event) => updateMetadata('description', event.target.value)} /></Field>
-              <div className="operation-toolbar"><span>Add operation</span>{(['publish', 'disable', 'enable', 'retire', 'remove', 'reorder'] as const).map((type) => <button type="button" key={type} onClick={() => addOperation(type)} disabled={locked || open.value.status !== 'open'}>{type}</button>)}</div>
-              <Field label="Operations JSON" hint="Use source IDs exactly as shown in the source catalog. Reorder must include every source once." wide><Textarea className="changeset-code" spellCheck={false} value={open.operationsText} disabled={locked || open.value.status !== 'open'} onChange={(event) => updateOperations(event.target.value)} /></Field>
-              {open.value.status === 'open' ? <div className="detail-actions"><Button onClick={save} disabled={locked}>Save</Button><Button onClick={validate} disabled={locked}>Validate</Button><Button tone="primary" onClick={prepareApply} disabled={locked}>Apply atomically</Button></div> : null}
-            </div></> : <EmptyState icon="changesets" title="Choose or create a changeset" copy="Group catalog changes here when they must become visible together." action={<Button icon="plus" onClick={create} disabled={locked}>New changeset</Button>} />}
-        </div>
-      </section>
+      {items.length === 0 && !open ? (
+        <section className="panel">
+          <EmptyState icon="changesets" title="No changesets yet" copy="Group catalog changes here when they must become visible together." action={<Button icon="plus" tone="primary" onClick={create} disabled={locked}>New changeset</Button>} />
+        </section>
+      ) : (
+        <section className="manager-grid">
+          <div className="panel manager-list"><div className="entity-list">{items.map((item) => <button type="button" className={`source-row${open?.value.id === item.id ? ' selected' : ''}`} key={item.id} disabled={locked} onClick={() => select(item.id)}><span className="source-position"><Icon name="changesets" /></span><div><strong>{item.name}</strong><small>{item.operations.length} operations · {formatDate(item.updatedAt)}</small></div><StatusBadge status={item.status} /></button>)}</div></div>
+          <div className="panel changeset-editor">
+            {open ? <><div className="detail-hero"><div><span className="eyebrow">{open.etag}</span><h3>{open.value.name}</h3><p>Last changed {formatDate(open.value.updatedAt)}</p></div><StatusBadge status={open.value.status} /></div>
+              <div className="changeset-form"><Field label="Name"><Input value={open.value.name} disabled={locked || open.value.status !== 'open'} onChange={(event) => updateMetadata('name', event.target.value)} /></Field><Field label="Description"><Input value={open.value.description ?? ''} disabled={locked || open.value.status !== 'open'} onChange={(event) => updateMetadata('description', event.target.value)} /></Field>
+                <div className="operation-toolbar"><span>Add operation</span>{(['publish', 'disable', 'enable', 'retire', 'remove', 'reorder'] as const).map((type) => <button type="button" key={type} onClick={() => addOperation(type)} disabled={locked || open.value.status !== 'open'}>{type}</button>)}</div>
+                <Field label="Operations JSON" hint="Use source IDs exactly as shown in the source catalog. Reorder must include every source once." wide><Textarea className="changeset-code" spellCheck={false} value={open.operationsText} disabled={locked || open.value.status !== 'open'} onChange={(event) => updateOperations(event.target.value)} /></Field>
+                {open.value.status === 'open' ? <div className="detail-actions"><Button onClick={save} disabled={locked}>Save</Button><Button onClick={validate} disabled={locked}>Validate</Button><Button tone="primary" onClick={prepareApply} disabled={locked}>Apply atomically</Button></div> : null}
+              </div></> : <EmptyState icon="changesets" title="Choose or create a changeset" copy="Group catalog changes here when they must become visible together." action={<Button icon="plus" onClick={create} disabled={locked}>New changeset</Button>} />}
+          </div>
+        </section>
+      )}
       {pendingApply ? <StepUpDialog action="this atomic catalog changeset" onCancel={cancelApply} onApproved={apply} onSessionExpired={onSessionExpired} /> : null}
     </div>
   );

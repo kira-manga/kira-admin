@@ -312,16 +312,21 @@ describe('exact mounted source-consumption recognition', () => {
     expect(response.status).toBe(outcome === 'timeout' ? 504 : outcome === 'network' ? 502 : 200);
   });
 
-  it('forwards no proof on source non-action shapes, and keeps unsupported complaint methods closed', async () => {
+  it('forwards no proof on source non-action shapes, rejects non-canonical changeset ids, and keeps unsupported complaint methods closed', async () => {
     const session = createSessionFixture();
     const proof = issueAdminProof(session, proofToken, 'source-admin-mutation', new Date(Date.now() + 300_000).toISOString(), null);
     const handlers = await import('../backend/[...path]/route');
-    for (const path of [['source-changesets', 'not-a-canonical-uuid', 'apply'], ['sources', 'Azora', 'editor-draft', 'validate']]) {
-      fetchMock.mockResolvedValueOnce(Response.json({}));
+    for (const path of [['source-changesets', 'not-a-canonical-uuid', 'apply'], ['source-changesets', grantId.toUpperCase(), 'apply']]) {
       const response = await handlers.POST(new Request(origin + '/api/backend/' + path.join('/'), { method: 'POST', headers: signedRequestHeaders(session, [proof]) }), { params: Promise.resolve({ path }) });
+      expect(response.status).toBe(404);
       expect(response.headers.getSetCookie()).toHaveLength(0);
-      expect(new Headers(fetchMock.mock.calls.at(-1)?.[1]?.headers).get('X-Kira-Admin-Step-Up')).toBeNull();
     }
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockResolvedValueOnce(Response.json({}));
+    const validatePath = ['sources', 'Azora', 'editor-draft', 'validate'];
+    const validateResponse = await handlers.POST(new Request(origin + '/api/backend/' + validatePath.join('/'), { method: 'POST', headers: signedRequestHeaders(session, [proof]) }), { params: Promise.resolve({ path: validatePath }) });
+    expect(validateResponse.headers.getSetCookie()).toHaveLength(0);
+    expect(new Headers(fetchMock.mock.calls.at(-1)?.[1]?.headers).get('X-Kira-Admin-Step-Up')).toBeNull();
     fetchMock.mockClear();
     for (const method of ['POST', 'PUT', 'DELETE'] as const) {
       const path = ['complaints', grantId, 'status'];

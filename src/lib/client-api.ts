@@ -6,9 +6,21 @@ type ProblemFinding = { code?: string; path?: string; message?: string };
 type Problem = { detail?: string; title?: string; message?: string; errors?: ProblemFinding[] };
 export type UploadProgress = { loaded: number; total: number; percent: number };
 const selectorStorageKey = 'kira-admin-session-generation';
+const localSessionChallenge = 'KiraSession realm="kira-admin-bff"';
 let selected: Partial<SessionAcknowledgement> | null | undefined;
 let sessionVersion = 0;
 let refreshVersion = 0;
+let sessionExpiredHandler: ((generation: string) => void) | null = null;
+
+export function setSessionExpiredHandler(handler: ((generation: string) => void) | null) {
+  sessionExpiredHandler = handler;
+}
+
+function notifyLocalSessionExpired(captured: ReturnType<typeof captureAdminSession>) {
+  if (captured.isCurrent()) {
+    sessionExpiredHandler?.(captured.generation);
+  }
+}
 
 function selection() {
   if (selected === undefined) {
@@ -40,14 +52,18 @@ export function captureAdminSession() {
   };
 }
 
-function sessionHeaders(init: RequestInit) {
+function prepareSessionHeaders(init: RequestInit) {
   const captured = captureAdminSession();
   const headers = new Headers(init.headers);
   const explicit = headers.get(sessionGenerationHeader);
   if (explicit !== null && explicit !== captured.generation) throw new ApiError('This action belongs to a previous admin session.', 401);
   headers.set(sessionGenerationHeader, captured.generation);
   headers.set('X-Kira-CSRF', captured.csrfToken);
-  return headers;
+  return { captured, headers };
+}
+
+function sessionHeaders(init: RequestInit) {
+  return prepareSessionHeaders(init).headers;
 }
 
 export function sourceApprovalInit(approval: StepUpApproval, init: RequestInit = {}): RequestInit {
@@ -93,14 +109,23 @@ export class ApiError extends Error {
 }
 
 function formatProblemError(problem: Problem, status: number) {
-  if (problem.detail) return problem.detail;
-  const first = problem.errors?.[0];
-  if (first) {
-    const path = first.path?.trim();
-    const message = first.message?.trim();
-    if (path && message) return `${path}: ${message}`;
-    if (message) return message;
+  const detail = problem.detail?.trim();
+  const findings = (problem.errors ?? [])
+    .map((finding) => {
+      const path = finding.path?.trim();
+      const message = finding.message?.trim();
+      if (path && message) return `${path}: ${message}`;
+      return message || '';
+    })
+    .filter(Boolean);
+  if (findings.length) {
+    const summary = findings.join('; ');
+    if (detail && !summary.includes(detail) && !detail.includes(summary)) {
+      return `${detail} (${summary})`;
+    }
+    return summary;
   }
+  if (detail) return detail;
   return problem.message ?? problem.title ?? `Request failed (${status})`;
 }
 
@@ -127,10 +152,16 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 }
 
 export async function apiFetchWithMeta<T>(path: string, init: RequestInit = {}): Promise<{ data: T; etag: string | null; historyNextBefore?: string }> {
-  const headers = sessionHeaders(init);
+  const { captured, headers } = prepareSessionHeaders(init);
   if (init.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json');
   const response = await fetch(`/api/backend/${path.replace(/^\//, '')}`, { ...init, headers, cache: 'no-store' });
-  if (!response.ok) throw new ApiError(await readError(response), response.status);
+  if (!response.ok) {
+    const message = await readError(response);
+    if (response.status === 401 && response.headers.get('www-authenticate') === localSessionChallenge) {
+      notifyLocalSessionExpired(captured);
+    }
+    throw new ApiError(message, response.status);
+  }
   const historyNextBefore = response.headers.get('X-Kira-History-Next-Before');
   const metadata = { etag: response.headers.get('etag'), ...(historyNextBefore ? { historyNextBefore } : {}) };
   if (response.status === 204) return { data: undefined as T, ...metadata };
@@ -152,6 +183,9 @@ export function apiUpload<T>(endpoint: string, body: FormData, onProgress: (prog
     });
     request.addEventListener('load', () => {
       if (request.status < 200 || request.status >= 300) {
+        if (request.status === 401 && typeof request.getResponseHeader === 'function' && request.getResponseHeader('www-authenticate') === localSessionChallenge) {
+          notifyLocalSessionExpired(captured);
+        }
         reject(new ApiError(readUploadError(request), request.status));
         return;
       }

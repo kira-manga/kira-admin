@@ -26,7 +26,7 @@ function initialDraft(base: TutorialRevision | undefined, categories: AdminCateg
   return { categoryId: categories.find((item) => item.status === 'PUBLISHED')?.id ?? categories[0]?.id ?? '', title: blankText(), summary: blankText(), introduction: blankText(), duration: { en: '3 min', ar: '٣ دقائق' }, level: { en: 'Beginner', ar: 'مبتدئ' }, cover: blankSlot(media), steps: [blankStep(0)] };
 }
 
-export function TutorialEditor({ slug, base, categories, media, busy, onClose, onSave }: { slug: string; base?: TutorialRevision; categories: AdminCategory[]; media: TutorialMedia[]; busy: boolean; onClose: () => void; onSave: (draft: RevisionDraft, publish: boolean) => Promise<void> }) {
+export function TutorialEditor({ slug, base, categories, media, busy, error, onClose, onSave }: { slug: string; base?: TutorialRevision; categories: AdminCategory[]; media: TutorialMedia[]; busy: boolean; error?: string; onClose: () => void; onSave: (draft: RevisionDraft, publish: boolean) => Promise<void> }) {
   const [draft, setDraft] = useState(() => initialDraft(base, categories, media));
   const [activeSection, setActiveSection] = useState<EditorSection>('essentials');
   const [validationError, setValidationError] = useState('');
@@ -96,11 +96,13 @@ export function TutorialEditor({ slug, base, categories, media, busy, onClose, o
     await onSave(normalized, publish);
   }
 
+  const displayError = validationError || error;
+
   return (
     <div className="editor-layer" role="dialog" aria-modal="true" aria-label={`Tutorial revision editor for ${slug}`}>
       <form className="editor" onSubmit={submit}>
         <header className="editor-header"><div><span>NEW REVISION {base ? `· BASED ON V${base.revision}` : ''}</span><h2>{slug}</h2></div><div><Button type="button" onClick={onClose} disabled={busy}>Cancel</Button><Button type="submit" name="intent" value="draft" icon="check" disabled={busy}>{busy ? 'Saving…' : 'Save draft'}</Button><Button type="submit" name="intent" value="publish" tone="primary" icon="spark" disabled={busy}>{busy ? 'Publishing…' : 'Save & publish'}</Button><button className="editor-close" type="button" onClick={onClose} disabled={busy} aria-label="Close editor"><Icon name="close" /></button></div></header>
-        {validationError ? <div className="notice notice-error" role="alert">{validationError}</div> : null}
+        {displayError ? <div className="notice notice-error editor-notice" role="alert">{displayError}</div> : null}
         <div className="editor-body">
           <aside className="editor-nav"><p>REVISION SECTIONS</p>{editorSections.map((section) => <button key={section.id} type="button" className={activeSection === section.id ? 'active' : ''} aria-controls={section.id} aria-current={activeSection === section.id ? 'step' : undefined} onClick={() => scrollToSection(section.id)}>{section.number} <span>{section.label}</span></button>)}<div><Icon name="history" /><p>Saving creates an immutable revision. Nothing changes publicly until you publish.</p></div></aside>
           <main className="editor-content" ref={editorContentRef}>

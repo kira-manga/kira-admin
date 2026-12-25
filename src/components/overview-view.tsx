@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/client-api';
 import type { AuditEntry, NavView, SourceChangeset, SourceHead } from '@/lib/types';
 import { Icon } from './icons';
-import { Button, Spinner, StatusBadge, formatDate } from './ui';
+import { Button, EmptyState, Spinner, StatusBadge, formatActionName, formatDate } from './ui';
 
 type OverviewData = {
   sources: SourceHead[];
@@ -17,11 +17,21 @@ export function OverviewView({ onNavigate }: { onNavigate: (view: NavView) => vo
   const [data, setData] = useState<OverviewData | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
     Promise.all([
-      apiFetch<SourceHead[]>('sources'),
-      apiFetch<SourceChangeset[]>('source-changesets'),
-      apiFetch<{ items: AuditEntry[]; total: number }>('audit?page=0&size=6'),
-    ]).then(([sources, changesets, audit]) => setData({ sources, changesets, audit })).catch((caught: Error) => setError(caught.message));
+      apiFetch<SourceHead[]>('sources', { signal: controller.signal }),
+      apiFetch<SourceChangeset[]>('source-changesets', { signal: controller.signal }),
+      apiFetch<{ items: AuditEntry[]; total: number }>('audit?page=0&size=6', { signal: controller.signal }),
+    ])
+      .then(([sources, changesets, audit]) => {
+        if (active) setData({ sources, changesets, audit });
+      })
+      .catch((caught: unknown) => {
+        if (!active || (caught instanceof DOMException && caught.name === 'AbortError')) return;
+        setError(caught instanceof Error ? caught.message : 'Could not load source operations.');
+      });
+    return () => { active = false; controller.abort(); };
   }, []);
   if (error) return <div className="notice notice-error">{error}</div>;
   if (!data) return <Spinner label="Loading source operations" />;
@@ -42,7 +52,7 @@ export function OverviewView({ onNavigate }: { onNavigate: (view: NavView) => vo
         <button type="button" onClick={() => onNavigate('audit')}><span className="stat-icon mint"><Icon name="audit" /></span><div><small>Audit events</small><strong>{data.audit.total}</strong><p>Identifiers-only operation history</p></div><Icon name="arrow" /></button>
       </section>
       <section className="split-grid">
-        <div className="panel"><div className="panel-heading"><div><span>RECENT SOURCE ACTIVITY</span><h3>Verified operations</h3></div><button type="button" onClick={() => onNavigate('audit')}>View all <Icon name="arrow" /></button></div><div className="activity-list">{data.audit.items.map((entry) => <button type="button" key={entry.id} onClick={() => onNavigate('audit')}><span className="activity-number"><Icon name="audit" /></span><div><strong>{entry.action}</strong><small>{entry.entityType} · {formatDate(entry.createdAt)}</small></div><StatusBadge status="recorded" /></button>)}</div></div>
+        <div className="panel"><div className="panel-heading"><div><span>RECENT SOURCE ACTIVITY</span><h3>Verified operations</h3></div><button type="button" onClick={() => onNavigate('audit')}>View all <Icon name="arrow" /></button></div>{data.audit.items.length ? <div className="activity-list">{data.audit.items.map((entry) => <button type="button" key={entry.id} onClick={() => onNavigate('audit')}><span className="activity-number"><Icon name="audit" /></span><div><strong>{formatActionName(entry.action)}</strong><small>{entry.entityType} · {formatDate(entry.createdAt)}</small></div><StatusBadge status="recorded" /></button>)}</div> : <EmptyState icon="audit" title="No recent activity" copy="Verified source and catalog operations will appear here once recorded." />}</div>
         <div className="panel workflow-panel"><div className="panel-heading"><div><span>SAFE WORKFLOW</span><h3>Draft to catalog</h3></div></div><ol className="workflow-list"><li><span>1</span><div><strong>Edit a server draft</strong><small>Autosave uses an optimistic ETag and never changes immutable history.</small></div></li><li><span>2</span><div><strong>Validate and review</strong><small>Strict schema and generic-engine rules run before publication.</small></div></li><li><span>3</span><div><strong>Step up and publish</strong><small>One-time password confirmation protects catalog mutations.</small></div></li></ol></div>
       </section>
     </div>

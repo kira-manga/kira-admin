@@ -166,31 +166,34 @@ export function ComplaintSearchView({ generation, dataScopeId, disabled, onSelec
         <Field label="Page size (1–50)"><Input type="number" name="complaintSearchLimit" min={1} max={50} step={1} value={filters.limit} onChange={(event) => change({ limit: event.target.value })} /></Field>
         <Field label="Updated from (inclusive, UTC)" hint="YYYY-MM-DDTHH:mm:ss[.ffffff]Z, or empty."><Input name="complaintSearchFrom" value={filters.updatedFrom} maxLength={27} placeholder="2026-09-20T00:00:00Z" onChange={(event) => change({ updatedFrom: event.target.value })} /></Field>
         <Field label="Updated before (exclusive, UTC)" hint="Must be later than Updated from."><Input name="complaintSearchBefore" value={filters.updatedBefore} maxLength={27} placeholder="2026-09-21T00:00:00Z" onChange={(event) => change({ updatedBefore: event.target.value })} /></Field>
-        <p className="field-wide">Order: most recently updated first. Changing a filter discards the page/cursor; each search restarts at the first page.</p>
-        {visibleComplaintText(filters.text) !== filters.text ? <p className="field-wide">Visible search controls: <bdi dir="auto" style={textStyle}>{visibleComplaintText(filters.text)}</bdi></p> : null}
-        <Button type="submit" tone="primary" disabled={loading}>Search complaints</Button>
-        {loading ? <Button type="button" onClick={invalidate}>Cancel search</Button> : null}
+        <p className="field-wide complaint-helper">Order: most recently updated first. Changing a filter discards the page/cursor; each search restarts at the first page.</p>
+        {visibleComplaintText(filters.text) !== filters.text ? <p className="field-wide complaint-helper">Visible search controls: <bdi dir="auto" style={textStyle}>{visibleComplaintText(filters.text)}</bdi></p> : null}
+        <div className="field-wide complaint-actions">
+          <Button type="submit" tone="primary" disabled={loading}>Search complaints</Button>
+          {loading ? <Button type="button" onClick={invalidate}>Cancel search</Button> : null}
+        </div>
       </fieldset>
     </form>
     <div aria-live="polite" aria-atomic="true" style={{ padding: '0 1.25rem' }}>
       {loading ? <Spinner label="Searching complaints" /> : null}
       {error ? <p role="alert" className="notice notice-error">{error}</p> : null}
     </div>
-    {page ? <section aria-label="Complaint search results" style={{ padding: '0 1.25rem 1.25rem' }}>
+    {page ? <section className="complaint-results" aria-label="Complaint search results">
       <h4 tabIndex={-1} ref={resultHeading}>Page {page.index}: {page.value.items.length} results (not a total)</h4>
-      {page.value.items.length === 0 ? <p>{page.index === 1 ? 'No complaints match these filters.' : 'No complaints on this page. Search again to refresh current results.'}</p> : <ul style={{ padding: 0, listStyle: 'none' }}>
-        {page.value.items.map((item) => <li key={item.id} style={{ minWidth: 0, marginBlock: '1rem' }}>
+      {page.value.items.length === 0 ? <p>{page.index === 1 ? 'No complaints match these filters.' : 'No complaints on this page. Search again to refresh current results.'}</p> : <ul className="complaint-result-list">
+        {page.value.items.map((item) => <li key={item.id} className="complaint-result-item">
           <h4><bdi dir="auto" style={textStyle}>{visibleComplaintText(item.kind === 'NOTICE' ? 'System notice' : item.subject ?? 'Notice reply')}</bdi></h4>
           <StatusBadge status={item.status} /><p>{item.kind} · {item.ownership} · Version {item.version}</p>
           <p>Updated <time dateTime={item.updatedAt}>{item.updatedAt}</time></p>
-          {onPrepareBatch && item.kind !== 'NOTICE' && item.ownership === 'INSTALLATION' ? <label style={{ display: 'flex', alignItems: 'center', gap: '.5rem' }}>
-            <Input type="checkbox" style={{ width: 'auto' }} aria-label={`Select complaint ${item.id} for atomic batch`}
-              checked={selected.includes(item.id)} disabled={disabled || loading} onChange={(event) => selectBatch(item.id, event.target.checked)} />Select for atomic batch
+          {onPrepareBatch && item.kind !== 'NOTICE' && item.ownership === 'INSTALLATION' ? <label className="complaint-check">
+            <input type="checkbox" className="complaint-checkbox" aria-label={`Select complaint ${item.id} for atomic batch`}
+              checked={selected.includes(item.id)} disabled={disabled || loading} onChange={(event) => selectBatch(item.id, event.target.checked)} />
+            <span>Select for atomic batch</span>
           </label> : null}
           <Button type="button" style={{ maxWidth: '100%', overflowWrap: 'anywhere' }} disabled={disabled || loading} onClick={() => select(item.id)}>Open detail for {item.id}</Button>
         </li>)}
       </ul>}
-      {onPrepareBatch && page.value.items.some((item) => item.kind !== 'NOTICE' && item.ownership === 'INSTALLATION') ? <form aria-label="Atomic complaint batch"
+      {onPrepareBatch && page.value.items.some((item) => item.kind !== 'NOTICE' && item.ownership === 'INSTALLATION') ? <form className="complaint-batch-form" aria-label="Atomic complaint batch"
         onSubmit={(event) => { event.preventDefault(); prepareBatch('STATUS'); }} method="post" action="/api/backend/complaints/batch" autoComplete="off">
         <p>{selected.length} selected on this page only. Changing filters, scope or page clears selection. Each action is one all-or-none batch, never separate per-target requests.</p>
         <Field label="Status for selected complaints"><select className="input" name="complaintBatchStatus" value={batchStatus} disabled={disabled || loading}
@@ -198,11 +201,17 @@ export function ComplaintSearchView({ generation, dataScopeId, disabled, onSelec
           {complaintBatchStatuses.map((status) => <option key={status} value={status}>{status}</option>)}
         </select></Field>
         <p>Status changes include no deletion or closure. One invalid, unchanged or stale target rejects the entire status batch.</p>
-        <Button type="submit" tone="primary" disabled={disabled || loading || selected.length === 0}>Prepare atomic status batch</Button>
+        <div className="complaint-actions">
+          <Button type="submit" tone="primary" disabled={disabled || loading || selected.length === 0}>Prepare atomic status batch</Button>
+        </div>
         <p className="notice notice-warning">Permanent deletion applies only to selected reports/replies, never unselected children, installations or credentials. After authorization it cannot be undone or canceled. Review the complete capture before confirming.</p>
-        <Button type="button" tone="danger" disabled={disabled || loading || selected.length === 0} onClick={() => prepareBatch('DELETE')}>Prepare permanent delete batch</Button>
+        <div className="complaint-actions">
+          <Button type="button" tone="danger" disabled={disabled || loading || selected.length === 0} onClick={() => prepareBatch('DELETE')}>Prepare permanent delete batch</Button>
+        </div>
       </form> : null}
-      <Button type="button" disabled={disabled || loading || page.value.nextCursor === null} onClick={nextPage}>Next page</Button>
+      <div className="complaint-actions">
+        <Button type="button" disabled={disabled || loading || page.value.nextCursor === null} onClick={nextPage}>Next page</Button>
+      </div>
       {page.value.nextCursor === null ? <p>End of this search. Search again to restart.</p> : null}
     </section> : null}
   </section>;
