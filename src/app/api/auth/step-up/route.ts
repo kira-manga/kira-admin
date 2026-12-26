@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 
 import { authenticationIdentityHeaders } from '@/lib/server-client-ip';
-import { backendUrl } from '@/lib/server-config';
+import { backendUrl, isComplaintsEnabled } from '@/lib/server-config';
 import { requireCsrf, requireSameOrigin } from '@/lib/server-security';
 import { issueAdminProof, readAdminSession, requireCookieCapacity, sessionFailure, setAuthenticationCookie } from '@/lib/server-session';
 import { isFutureExpiry, isSessionSelector } from '@/lib/session-contract';
@@ -133,6 +133,9 @@ export async function POST(request: Request) {
     const scope = input.scope ?? 'source-admin-mutation';
     if (Object.keys(input).some((key) => key !== 'password' && key !== 'scope') || !input.password || input.password.length > 256 || !isStepUpScope(scope)) {
       return failure(400, 'Invalid password verification request.');
+    }
+    if (scope === 'complaint-moderation-mutation' && !isComplaintsEnabled()) {
+      return failure(404, 'Complaint moderation is disabled.');
     }
     checkActive();
     upstreamStarted = true;

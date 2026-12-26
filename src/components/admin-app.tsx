@@ -18,7 +18,7 @@ import { SourcesView } from './sources-view';
 import { TutorialsView } from './tutorials-view';
 import { Spinner } from './ui';
 
-export function AdminApp() {
+export function AdminApp({ complaintsEnabled = true }: { complaintsEnabled?: boolean } = {}) {
   const [session, setSession] = useState<AdminSession | null | undefined>(undefined);
   const [view, setView] = useState<NavView>('overview');
   const [notice, setNotice] = useState('');
@@ -27,6 +27,11 @@ export function AdminApp() {
   const retiredGenerationRef = useRef<string | null>(null);
   const [complaintOperation, setComplaintOperation] = useState<ComplaintOperation | null>(null);
   const complaintOperationRef = useRef<ComplaintOperation | null>(null);
+  const activeView: NavView = !complaintsEnabled && view === 'complaints' ? 'overview' : view;
+  const handleView = useCallback((next: NavView) => {
+    if (!complaintsEnabled && next === 'complaints') return;
+    setView(next);
+  }, [complaintsEnabled]);
   const changeComplaintOperation = useCallback((expected: ComplaintOperation | null, next: ComplaintOperation | null) => {
     if (!owner.captureLifetime()() || complaintOperationRef.current !== expected) return false;
     complaintOperationRef.current = next;
@@ -106,15 +111,15 @@ export function AdminApp() {
   const expireCurrentSession = () => handleSessionExpired(session.generation);
 
   return (
-    <AdminShell key={session.generation} session={session} view={view} onView={setView} onLogout={() => { retiredGenerationRef.current = session.generation; logout(); }}>
-      {view === 'overview' ? <OverviewView onNavigate={setView} /> : null}
-      {view === 'sources' ? <SourcesView onSessionExpired={expireCurrentSession} /> : null}
-      {view === 'changesets' ? <ChangesetsView onSessionExpired={expireCurrentSession} /> : null}
-      {view === 'audit' ? <AuditView /> : null}
-      {view === 'tutorials' ? <TutorialsView /> : null}
-      {view === 'categories' ? <CategoriesView /> : null}
-      {view === 'media' ? <MediaView /> : null}
-      {view === 'complaints' ? <ComplaintDetailView controls={{ generation: session.generation, operation: complaintOperation,
+    <AdminShell key={session.generation} session={session} view={activeView} onView={handleView} complaintsEnabled={complaintsEnabled} onLogout={() => { retiredGenerationRef.current = session.generation; logout(); }}>
+      {activeView === 'overview' ? <OverviewView onNavigate={handleView} /> : null}
+      {activeView === 'sources' ? <SourcesView onSessionExpired={expireCurrentSession} /> : null}
+      {activeView === 'changesets' ? <ChangesetsView onSessionExpired={expireCurrentSession} /> : null}
+      {activeView === 'audit' ? <AuditView /> : null}
+      {activeView === 'tutorials' ? <TutorialsView /> : null}
+      {activeView === 'categories' ? <CategoriesView /> : null}
+      {activeView === 'media' ? <MediaView /> : null}
+      {complaintsEnabled && activeView === 'complaints' ? <ComplaintDetailView controls={{ generation: session.generation, operation: complaintOperation,
         changeOperation: changeComplaintOperation, onSessionExpired: expireCurrentSession }} /> : null}
     </AdminShell>
   );

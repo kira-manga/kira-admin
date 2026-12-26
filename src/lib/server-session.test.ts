@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSessionFixture, fixtureSigningSecret, signedRequestHeaders } from '@/test/server-session-fixture';
 import { otherGeneration, otherProofId } from '@/test/auth-fixture';
 import { sessionGenerationHeader, stepUpProofIdHeader } from './session-contract';
-import { capturedComplaintProofs, captureSessionCookies, cookieHeaderLimit, issueAdminProof, issueAdminSession, proofCookieLimit, readAdminProof, readAdminSession, readOptionalComplaintProof, requireCookieCapacity,
-  retireCapturedCookies, retireProofCookie, sessionCookieLimit, sessionCookiePrefix, setAuthenticationCookie, type AdminSessionCookie } from './server-session';
+import { activeSessionCookiePrefix, capturedComplaintProofs, captureSessionCookies, cookieHeaderLimit, hostSessionCookiePrefix, issueAdminProof, issueAdminSession, proofCookieLimit, proofCookiePrefix, readAdminProof, readAdminSession, readOptionalComplaintProof, requireCookieCapacity,
+  retireCapturedCookies, retireProofCookie, secureProofCookiePrefix, sessionCookieLimit, sessionCookiePrefix, setAuthenticationCookie, useSecureCookies, type AdminSessionCookie } from './server-session';
 
 const proofToken = 'A'.repeat(43);
 const expiry = () => new Date(Date.now() + 300_000).toISOString();
@@ -45,10 +45,10 @@ describe('stateless authenticated G/P envelopes', () => {
     headers.delete('cookie');
     expect(() => readAdminSession(headers)).toThrow('Sign in again');
     headers.set(sessionGenerationHeader, otherGeneration);
-    headers.set('cookie', `${sessionCookiePrefix}${otherGeneration}=${session.value}`);
+    headers.set('cookie', `${activeSessionCookiePrefix()}${otherGeneration}=${session.value}`);
     expect(() => readAdminSession(headers)).toThrow('Sign in again');
     const selfSigned = replaceEnvelope(session.value, (fields) => { fields[0] = otherGeneration; }, Buffer.from(session.token));
-    headers.set('cookie', `${sessionCookiePrefix}${otherGeneration}=${selfSigned}`);
+    headers.set('cookie', `${activeSessionCookiePrefix()}${otherGeneration}=${selfSigned}`);
     expect(() => readAdminSession(headers)).toThrow('Sign in again');
     const tampered = session.value.slice(0, -1) + (session.value.endsWith('A') ? 'E' : 'A');
     headers.set(sessionGenerationHeader, session.generation);
@@ -214,5 +214,80 @@ describe('finite inventory and captured-only retirement', () => {
     retireProofCookie(mutation, oldProof);
     expect(mutation.headers.getSetCookie()).toHaveLength(1);
     expect(mutation.headers.getSetCookie()[0]).toContain(`${oldProof.name}=; Path=/api;`);
+  });
+});
+
+describe('__Host- and __Secure- production cookie prefixes with local HTTP fallback', () => {
+  it('uses __Host- for session cookies and __Secure- for /api proof cookies in production HTTPS mode and rejects unprefixed cookies', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('KIRA_ADMIN_ORIGIN', 'https://admin.example.test');
+    expect(useSecureCookies()).toBe(true);
+
+    const session = createSessionFixture();
+    const proof = proofFor(session);
+    expect(session.name).toBe(`${hostSessionCookiePrefix}${session.generation}`);
+    expect(proof.name).toBe(`${secureProofCookiePrefix}${session.generation}_s_${proof.proofId}`);
+
+    const response = NextResponse.json({});
+    setAuthenticationCookie(response, session);
+    setAuthenticationCookie(response, proof);
+    const [sessionSetCookie, proofSetCookie] = response.headers.getSetCookie();
+    expect(sessionSetCookie).toContain(`${hostSessionCookiePrefix}${session.generation}=`);
+    expect(sessionSetCookie).toContain('Path=/;');
+    expect(sessionSetCookie).toContain('Secure');
+    expect(sessionSetCookie).toContain('HttpOnly');
+    expect(sessionSetCookie).toContain('SameSite=strict');
+    expect(sessionSetCookie).not.toContain('Domain=');
+    expect(proofSetCookie).toContain(`${secureProofCookiePrefix}${session.generation}_s_${proof.proofId}=`);
+    expect(proofSetCookie).toContain('Path=/api;');
+    expect(proofSetCookie).toContain('Secure');
+    expect(proofSetCookie).toContain('HttpOnly');
+    expect(proofSetCookie).toContain('SameSite=strict');
+    expect(proofSetCookie).not.toContain('Domain=');
+
+    // Unprefixed cookies must never authenticate in production HTTPS mode.
+    const unprefixedHeaders = signedRequestHeaders(session, [proof]);
+    unprefixedHeaders.set('cookie', `${sessionCookiePrefix}${session.generation}=${session.value}; ${proofCookiePrefix}${session.generation}_s_${proof.proofId}=${proof.value}`);
+    expect(() => readAdminSession(unprefixedHeaders)).toThrow('Sign in again');
+  });
+
+  it.each([
+    { label: 'development NODE_ENV', env: { NODE_ENV: 'development', KIRA_ADMIN_ORIGIN: 'https://admin.example.test' } },
+    { label: 'KIRA_ADMIN_SECURE_COOKIES=false', env: { NODE_ENV: 'production', KIRA_ADMIN_ORIGIN: 'https://admin.example.test', KIRA_ADMIN_SECURE_COOKIES: 'false' } },
+    { label: 'KIRA_ADMIN_ALLOW_HTTP=true', env: { NODE_ENV: 'production', KIRA_ADMIN_ORIGIN: 'https://admin.example.test', KIRA_ADMIN_ALLOW_HTTP: 'true' } },
+    { label: 'localhost HTTP origin', env: { NODE_ENV: 'production', KIRA_ADMIN_ORIGIN: 'http://localhost:3100' } },
+    { label: '127.0.0.1 HTTP origin', env: { NODE_ENV: 'production', KIRA_ADMIN_ORIGIN: 'http://127.0.0.1:18082' } },
+  ])('falls back cleanly to unprefixed non-Secure cookies for $label', ({ env }) => {
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+    expect(useSecureCookies()).toBe(false);
+
+    const session = createSessionFixture();
+    const proof = proofFor(session);
+    expect(session.name).toBe(`${sessionCookiePrefix}${session.generation}`);
+    expect(proof.name).toBe(`${proofCookiePrefix}${session.generation}_s_${proof.proofId}`);
+
+    const response = NextResponse.json({});
+    setAuthenticationCookie(response, session);
+    setAuthenticationCookie(response, proof);
+    for (const setCookie of response.headers.getSetCookie()) {
+      expect(setCookie).not.toContain('__Host-');
+      expect(setCookie).not.toContain('__Secure-');
+      expect(setCookie).not.toContain('Secure');
+      expect(setCookie).toContain('HttpOnly');
+      expect(setCookie).toContain('SameSite=strict');
+    }
+
+    const headers = signedRequestHeaders(session, [proof]);
+    const verifiedSession = readAdminSession(headers);
+    expect(verifiedSession.token).toBe(session.token);
+    expect(readAdminProof(headers, verifiedSession, 'source-admin-mutation').proofId).toBe(proof.proofId);
+
+    const retired = NextResponse.json({});
+    retireCapturedCookies(retired, verifiedSession.cookies, session.generation);
+    expect(retired.headers.getSetCookie()).toHaveLength(2);
+    for (const setCookie of retired.headers.getSetCookie()) {
+      expect(setCookie).not.toContain('Secure');
+      expect(setCookie).toContain('Max-Age=0');
+    }
   });
 });

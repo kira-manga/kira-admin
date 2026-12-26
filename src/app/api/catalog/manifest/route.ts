@@ -1,7 +1,11 @@
 import { backendUrl } from '../../../../lib/server-config';
+import { readAdminSession, sessionFailure } from '../../../../lib/server-session';
+import { isSessionSelector, mediaGenerationQuery, sessionGenerationHeader } from '../../../../lib/session-contract';
 
-const manifestPath = '/api/v2/source-config/manifest';
-const maximumBodyBytes = 1_048_576;
+export const dynamic = 'force-dynamic';
+
+const manifestPath = '/api/v1/admin/documents/latest/manifest';
+const maximumBodyBytes = 5_242_880;
 const timeoutMs = 10_000;
 const manifestHeaders = [
   'content-type',
@@ -29,16 +33,37 @@ function responseHeaders(upstream?: Response) {
   return headers;
 }
 
-function unavailable(status: 404 | 502 | 504) {
-  const detail = status === 404
-    ? 'The live catalog is not available.'
-    : status === 504
-      ? 'The live catalog request timed out.'
-      : 'The live catalog could not be loaded.';
+function unavailable(status: 400 | 401 | 403 | 404 | 502 | 504) {
+  const detail = status === 400
+    ? 'Invalid catalog session selector.'
+    : status === 401
+      ? 'The live catalog request was not authorized.'
+      : status === 403
+        ? 'Live catalog access was denied.'
+        : status === 404
+          ? 'The live catalog is not available.'
+          : status === 504
+            ? 'The live catalog request timed out.'
+            : 'The live catalog could not be loaded.';
   return Response.json({ detail }, { status, headers: responseHeaders() });
 }
 
 export async function GET(request: Request): Promise<Response> {
+  const query = new URL(request.url).search;
+  const header = request.headers.get(sessionGenerationHeader);
+  const generation = query ? query.slice(`?${mediaGenerationQuery}=`.length) : header;
+  if (query && (!isSessionSelector(generation) || query !== `?${mediaGenerationQuery}=${generation}` || header !== null && header !== generation)) {
+    return unavailable(400);
+  }
+  let session;
+  try {
+    session = readAdminSession(request.headers, generation);
+  } catch (error) {
+    const failed = sessionFailure(error);
+    failed.headers.set('X-Content-Type-Options', 'nosniff');
+    return failed;
+  }
+
   const controller = new AbortController();
   const deadlineReason = new DOMException('Live catalog deadline exceeded.', 'TimeoutError');
   const deadline = performance.now() + timeoutMs;
@@ -73,6 +98,7 @@ export async function GET(request: Request): Promise<Response> {
     checkActive();
     const headers = new Headers({
       Accept: 'application/json',
+      Authorization: `Bearer ${session.token}`,
       'Cache-Control': 'no-cache',
     });
     const etag = request.headers.get('if-none-match');
@@ -91,7 +117,9 @@ export async function GET(request: Request): Promise<Response> {
     if (upstream.status === 304) {
       return new Response(null, { status: 304, headers: responseHeaders(upstream) });
     }
-    if (upstream.status === 404) return unavailable(404);
+    if (upstream.status === 401 || upstream.status === 403 || upstream.status === 404) {
+      return unavailable(upstream.status);
+    }
     const mediaType = upstream.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
     if (upstream.status !== 200 || mediaType !== 'application/json' || !upstream.body) {
       return unavailable(502);

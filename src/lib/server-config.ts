@@ -16,3 +16,13 @@ export const adminOrigin = process.env.KIRA_ADMIN_ORIGIN?.trim().replace(/\/$/, 
 if (adminTrustedIngress && !adminOrigin) {
   throw new Error('Trusted admin ingress requires KIRA_ADMIN_ORIGIN to be configured.');
 }
+
+export function isComplaintsEnabled(): boolean {
+  const setting = process.env.KIRA_ADMIN_COMPLAINTS_ENABLED;
+  if (setting !== undefined && setting !== 'true' && setting !== 'false') {
+    throw new Error('KIRA_ADMIN_COMPLAINTS_ENABLED must be true or false when set.');
+  }
+  return setting !== 'false';
+}
+
+export const complaintsEnabled = isComplaintsEnabled();
