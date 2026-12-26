@@ -201,4 +201,57 @@ describe('backend BFF proxy traversal, body cap, and response header hardening',
       expect(cancel).toHaveBeenCalledOnce();
     }
   });
+
+  it('returns 404 for all /api/backend/complaints/* routes when KIRA_ADMIN_COMPLAINTS_ENABLED=false and allows them when enabled', async () => {
+    const complaintId = '11111111-1111-4111-8111-111111111111';
+    const scope = '22222222-2222-4222-8222-222222222222';
+    vi.stubEnv('KIRA_ADMIN_COMPLAINTS_ENABLED', 'false');
+    const handlers = await import('./route');
+    const cases: Array<{ method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string[]; query?: string; body?: string }> = [
+      { method: 'GET', path: ['complaints', complaintId], query: `?dataScopeId=${scope}` },
+      { method: 'GET', path: ['complaints', 'stats'], query: `?dataScopeId=${scope}` },
+      { method: 'POST', path: ['complaints', 'search'], body: JSON.stringify({ dataScopeId: scope }) },
+      { method: 'POST', path: ['complaints', 'batch'], query: `?dataScopeId=${scope}`, body: '{}' },
+      { method: 'PATCH', path: ['complaints', complaintId, 'status'], query: `?dataScopeId=${scope}`, body: '{"status":"RESOLVED"}' },
+      { method: 'DELETE', path: ['complaints', complaintId], query: `?dataScopeId=${scope}` },
+    ];
+    for (const entry of cases) {
+      const response = await handlers[entry.method](
+        new Request(`${adminOrigin}/api/backend/${entry.path.join('/')}${entry.query ?? ''}`, {
+          method: entry.method,
+          headers: signedRequestHeaders(session, [], { 'X-Kira-Complaint-Contract': '1' }),
+          ...(entry.body !== undefined ? { body: entry.body } : {}),
+        }),
+        { params: Promise.resolve({ path: entry.path }) },
+      );
+      expect(response.status, `${entry.method} /${entry.path.join('/')}`).toBe(404);
+      expect(await response.json()).toEqual({ detail: 'Admin route is not allowed.' });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Non-complaint routes remain unaffected when Complaints are disabled.
+    fetchMock.mockResolvedValueOnce(Response.json({ items: [] }));
+    const auditRes = await handlers.GET(
+      new Request(`${adminOrigin}/api/backend/audit`, { headers: signedRequestHeaders(session) }),
+      { params: Promise.resolve({ path: ['audit'] }) },
+    );
+    expect(auditRes.status).toBe(200);
+
+    // Re-enabling allows complaint requests through to the backend.
+    vi.stubEnv('KIRA_ADMIN_COMPLAINTS_ENABLED', 'true');
+    fetchMock.mockResolvedValueOnce(new Response('{"items":[],"nextCursor":null}', {
+      status: 200,
+      headers: { 'Content-Type': 'application/json;charset=UTF-8', 'X-Kira-Complaint-Contract': '1' },
+    }));
+    const searchRes = await handlers.POST(
+      new Request(`${adminOrigin}/api/backend/complaints/search`, {
+        method: 'POST',
+        headers: signedRequestHeaders(session, [], { 'X-Kira-Complaint-Contract': '1' }),
+        body: JSON.stringify({ dataScopeId: scope, limit: 10 }),
+      }),
+      { params: Promise.resolve({ path: ['complaints', 'search'] }) },
+    );
+    expect(searchRes.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });

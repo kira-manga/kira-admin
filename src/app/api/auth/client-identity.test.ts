@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { issueAdminProof, readAdminProof, readAdminSession, sessionCookiePrefix, type AdminProofCookie, type AdminSessionCookie } from '@/lib/server-session';
+import { hostSessionCookiePrefix, issueAdminProof, readAdminProof, readAdminSession, secureProofCookiePrefix, type AdminProofCookie, type AdminSessionCookie } from '@/lib/server-session';
 import { sessionGenerationHeader, stepUpProofIdHeader } from '@/lib/session-contract';
 import { isStepUpApproval, type StepUpScope } from '@/lib/step-up-contract';
 import { createSessionFixture, fixtureSigningSecret } from '@/test/server-session-fixture';
@@ -301,7 +301,7 @@ describe('real authentication security and cookie boundaries', () => {
     const acknowledgement = await response.json();
     expect(Object.keys(acknowledgement).sort()).toEqual(['csrfToken', 'expiresAt', 'generation']);
     expect(JSON.stringify(acknowledgement)).not.toContain(sessionToken);
-    const name = sessionCookiePrefix + acknowledgement.generation;
+    const name = hostSessionCookiePrefix + acknowledgement.generation;
     const cookie = responseCookie(response, name);
     const issued = readAdminSession(new Headers({ Cookie: cookie.split(';')[0], [sessionGenerationHeader]: acknowledgement.generation }));
     expect(issued.token).toBe(sessionToken);
@@ -421,6 +421,7 @@ describe('bounded scoped step-up issuance only', () => {
     const issued = await issuedProof(response, selected as StepUpScope);
     expect(issued.approval).toMatchObject({ scope: selected, expiresAt: proof.expiresAt });
     expect(issued.proof.token).toBe(proofToken);
+    expect(issued.cookie).toContain(secureProofCookiePrefix);
     for (const flag of ['HttpOnly', 'SameSite=strict', 'Secure', 'Path=/api;']) expect(issued.cookie).toContain(flag);
     expect(cookieBoundary.values.get(sourceProof.name)).toBe(sourceProof.value);
     expect(cookieBoundary.values.get(complaintProof.name)).toBe(complaintProof.value);
@@ -613,6 +614,27 @@ describe('bounded scoped step-up issuance only', () => {
     caller.abort();
     expect((await post(authRequest('step-up', validHeaders(), requestBodies['step-up'], caller.signal))).status).toBe(502);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('returns 404 for complaint-moderation-mutation step-up when KIRA_ADMIN_COMPLAINTS_ENABLED=false while keeping source step-up active', async () => {
+    vi.stubEnv('KIRA_ADMIN_COMPLAINTS_ENABLED', 'false');
+    const post = await loadHandler('step-up');
+    const disabled = await post(authRequest('step-up', validHeaders(), JSON.stringify({
+      password: 'fixture-only-password',
+      scope: 'complaint-moderation-mutation',
+    })));
+    expect(disabled.status).toBe(404);
+    expect(await disabled.json()).toEqual({ detail: 'Complaint moderation is disabled.' });
+    expect(disabled.headers.get('set-cookie')).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    mockSuccess('step-up');
+    const sourceResponse = await post(authRequest('step-up', validHeaders(), JSON.stringify({
+      password: 'fixture-only-password',
+      scope: 'source-admin-mutation',
+    })));
+    expect(sourceResponse.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledOnce();
   });
 });
 

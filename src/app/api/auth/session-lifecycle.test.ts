@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { isSessionAcknowledgement, sessionGenerationHeader, stepUpProofIdHeader, type SessionAcknowledgement } from '@/lib/session-contract';
-import { issueAdminProof, readAdminProof, readAdminSession, type AdminSessionCookie } from '@/lib/server-session';
+import { hostSessionCookiePrefix, issueAdminProof, readAdminProof, readAdminSession, type AdminSessionCookie } from '@/lib/server-session';
 import { isStepUpApproval, type StepUpApproval, type StepUpScope } from '@/lib/step-up-contract';
 import { createSessionFixture, fixtureSigningSecret, signedRequestHeaders } from '@/test/server-session-fixture';
 import { appliedResponse, complaintId, complaintScope, grantA, grantB, mutationRequest } from '@/test/complaint-mutation-fixture';
@@ -240,7 +240,7 @@ describe('real mounted auth handlers under reordered responses', () => {
     expect(() => readAdminProof(headers, readAdminSession(headers), 'source-admin-mutation')).toThrow('Verify your password');
     headers.set(stepUpProofIdHeader, selectedProof.proofId);
     expect(readAdminProof(headers, readAdminSession(headers), 'source-admin-mutation').proofId).toBe(selectedProof.proofId);
-    expect(jar.names().filter((name) => name.startsWith('kira_admin_session_'))).toHaveLength(1);
+    expect(jar.names().filter((name) => name.startsWith(hostSessionCookiePrefix))).toHaveLength(1);
   });
 
   it('never lets an older login response overwrite a newer generation cookie', async () => {
@@ -425,6 +425,7 @@ describe('server-owned complaint association and runtime availability', () => {
     const stepUpHandler = (await import('./step-up/route')).POST;
     const proxyHandler = (await import('../backend/[...path]/route')).GET;
     const mediaHandler = (await import('../media/[id]/route')).GET;
+    const manifestHandler = (await import('../catalog/manifest/route')).GET;
     const responses = [
       await loginHandler(new Request(origin + '/api/auth/login', { method: 'POST', headers, body: '{}' })),
       await logoutHandler(new Request(origin + '/api/auth/logout', { method: 'POST', headers })),
@@ -432,6 +433,7 @@ describe('server-owned complaint association and runtime availability', () => {
       await stepUpHandler(new Request(origin + '/api/auth/step-up', { method: 'POST', headers, body: '{"password":"fixture"}' })),
       await proxyHandler(new Request(origin + '/api/backend/sources', { headers }), { params: Promise.resolve({ path: ['sources'] }) }),
       await mediaHandler(new Request(origin + '/api/media/' + grantId + '?sessionGeneration=' + session.generation, { headers }), { params: Promise.resolve({ id: grantId }) }),
+      await manifestHandler(new Request(origin + '/api/catalog/manifest', { headers })),
     ];
     for (const response of responses) {
       expect(response.status).toBe(503);

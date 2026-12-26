@@ -665,7 +665,21 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    if (pathname === '/api/v2/source-config/manifest' && method === 'GET') {
+    if (pathname === '/api/v1/admin/documents/latest/manifest' && method === 'GET') {
+      if (req.headers.authorization !== 'Bearer visual-audit-admin-jwt-token') {
+        sendJson(res, 401, { detail: 'Administrator authentication required.' });
+        return;
+      }
+      const manifestHeaders = {
+        ETag: '"manifest-41"',
+        'X-Config-Revision': '41',
+        'X-Config-Checksum': 'a'.repeat(64),
+      };
+      if (req.headers['if-none-match'] === '"manifest-41"') {
+        res.writeHead(304, manifestHeaders);
+        res.end();
+        return;
+      }
       sendJson(res, 200, {
         schemaVersion: 2,
         revision: 41,
@@ -676,11 +690,7 @@ const server = http.createServer(async (req, res) => {
           language: item.language,
           baseUrl: item.baseUrl,
         })),
-      }, {
-        ETag: '"manifest-41"',
-        'X-Config-Revision': '41',
-        'X-Config-Checksum': 'a'.repeat(64),
-      });
+      }, manifestHeaders);
       return;
     }
 

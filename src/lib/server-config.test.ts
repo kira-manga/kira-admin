@@ -95,4 +95,25 @@ describe('server-only trusted ingress configuration', () => {
       message: 'Trusted admin ingress requires KIRA_ADMIN_ORIGIN to be configured.',
     });
   });
+
+  it.each([
+    { setting: undefined, expected: true },
+    { setting: 'true', expected: true },
+    { setting: 'false', expected: false },
+  ])('configures KIRA_ADMIN_COMPLAINTS_ENABLED ($setting -> $expected)', async ({ setting, expected }) => {
+    vi.stubEnv('KIRA_ADMIN_COMPLAINTS_ENABLED', setting);
+    const config = await import('./server-config');
+
+    expect(config.complaintsEnabled).toBe(expected);
+    expect(config.isComplaintsEnabled()).toBe(expected);
+  });
+
+  it.each(['', 'TRUE', 'FALSE', '1', '0', 'yes', 'false '])('rejects invalid KIRA_ADMIN_COMPLAINTS_ENABLED value %j', async (setting) => {
+    vi.stubEnv('KIRA_ADMIN_COMPLAINTS_ENABLED', setting);
+
+    await expect(import('./server-config')).rejects.toMatchObject({
+      name: 'Error',
+      message: 'KIRA_ADMIN_COMPLAINTS_ENABLED must be true or false when set.',
+    });
+  });
 });

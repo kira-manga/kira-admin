@@ -7,7 +7,34 @@ import { isStepUpScope, type StepUpScope } from './step-up-contract';
 
 export const sessionCookiePrefix = 'kira_admin_session_';
 export const proofCookiePrefix = 'kira_admin_proof_';
+export const hostSessionCookiePrefix = `__Host-${sessionCookiePrefix}`;
+export const secureProofCookiePrefix = `__Secure-${proofCookiePrefix}`;
 export const proofCookiePath = '/api';
+
+export function shouldUseSecureCookies(): boolean {
+  if (process.env.NODE_ENV !== 'production') return false;
+  if (process.env.KIRA_ADMIN_SECURE_COOKIES === 'false') return false;
+  if (process.env.KIRA_ADMIN_ALLOW_HTTP === 'true') return false;
+  const origin = process.env.KIRA_ADMIN_ORIGIN?.trim() ?? '';
+  if (/^http:\/\//i.test(origin)) return false;
+  return true;
+}
+
+export function activeSessionCookiePrefix(): string {
+  return shouldUseSecureCookies() ? hostSessionCookiePrefix : sessionCookiePrefix;
+}
+
+export function activeProofCookiePrefix(): string {
+  return shouldUseSecureCookies() ? secureProofCookiePrefix : proofCookiePrefix;
+}
+
+export function sessionCookieName(generation: string): string {
+  return `${activeSessionCookiePrefix()}${generation}`;
+}
+
+export function proofCookieName(generation: string, scope: StepUpScope, proofId: string): string {
+  return `${activeProofCookiePrefix()}${generation}_${scope === 'source-admin-mutation' ? 's' : 'c'}_${proofId}`;
+}
 export const sessionCookieLimit = 4;
 export const proofCookieLimit = 8;
 export const cookieHeaderLimit = 16_384;
@@ -49,12 +76,14 @@ export type AdminProofCookie = Readonly<{
 }>;
 
 function cookieIdentity(name: string): CookieIdentity | null {
-  if (name.startsWith(sessionCookiePrefix)) {
-    const generation = name.slice(sessionCookiePrefix.length);
+  const sessionPrefix = activeSessionCookiePrefix();
+  const proofPrefix = activeProofCookiePrefix();
+  if (name.startsWith(sessionPrefix)) {
+    const generation = name.slice(sessionPrefix.length);
     if (isSessionSelector(generation)) return { name, generation, kind: 'session' };
   }
-  if (name.startsWith(proofCookiePrefix)) {
-    const parts = name.slice(proofCookiePrefix.length).split('_');
+  if (name.startsWith(proofPrefix)) {
+    const parts = name.slice(proofPrefix.length).split('_');
     if (parts.length === 3 && isSessionSelector(parts[0]) && ['s', 'c'].includes(parts[1]) && isSessionSelector(parts[2])) {
       return { name, generation: parts[0], kind: 'proof' };
     }
@@ -71,6 +100,8 @@ export function captureSessionCookies(headers: Headers): SessionCookies {
   }
   const fields = raw ? raw.split(';') : [];
   if (fields.length > 128) throw new SessionBoundaryError(431, 'Too many request cookies.');
+  const sessionPrefix = activeSessionCookiePrefix();
+  const proofPrefix = activeProofCookiePrefix();
   const values = new Map<string, string>();
   const identities: CookieIdentity[] = [];
   for (const field of fields) {
@@ -79,7 +110,7 @@ export function captureSessionCookies(headers: Headers): SessionCookies {
     const separator = part.indexOf('=');
     if (separator < 1) throw new SessionBoundaryError(400, 'Invalid request cookies.');
     const name = part.slice(0, separator);
-    const relevant = name.startsWith(sessionCookiePrefix) || name.startsWith(proofCookiePrefix) || legacyRootCookies.has(name);
+    const relevant = name.startsWith(sessionPrefix) || name.startsWith(proofPrefix) || legacyRootCookies.has(name);
     if (!relevant) continue;
     const value = part.slice(separator + 1);
     const identity = cookieIdentity(name);
@@ -137,7 +168,7 @@ function isExpiry(value: unknown, maximum: number): value is number {
 
 export function readAdminSession(headers: Headers, generation = headers.get(sessionGenerationHeader), cookies = captureSessionCookies(headers)): AdminSessionCookie {
   if (!isSessionSelector(generation)) throw new SessionBoundaryError(401, 'Not signed in.');
-  const name = sessionCookiePrefix + generation;
+  const name = sessionCookieName(generation);
   const value = cookies.values.get(name);
   const fields = unseal('session', value);
   if (!fields || fields.length !== 4 || fields[0] !== generation || !isBearer(fields[1]) || !isCsrfToken(fields[2])
@@ -153,12 +184,12 @@ export function issueAdminSession(token: unknown, expiresInSeconds: unknown, coo
   const generation = randomUUID();
   const csrfToken = randomBytes(32).toString('base64url');
   const expiresAt = Date.now() + Math.min(expiresInSeconds * 1000, sessionLifetimeMs);
-  const name = sessionCookiePrefix + generation;
+  const name = sessionCookieName(generation);
   return { generation, token, csrfToken, expiresAt, name, value: seal('session', [generation, token, csrfToken, expiresAt]), cookies };
 }
 
 function proofName(generation: string, scope: StepUpScope, proofId: string) {
-  return `${proofCookiePrefix}${generation}_${scope === 'source-admin-mutation' ? 's' : 'c'}_${proofId}`;
+  return proofCookieName(generation, scope, proofId);
 }
 
 function sessionBinding(session: AdminSessionCookie) {
@@ -208,9 +239,10 @@ export function readOptionalComplaintProof(headers: Headers, session: AdminSessi
 
 /** Inventory is the original request's captured cookies, never a later jar or selected fresh proof. */
 export function capturedComplaintProofs(session: AdminSessionCookie): readonly AdminProofCookie[] {
+  const proofPrefix = activeProofCookiePrefix();
   return session.cookies.identities.flatMap((identity) => {
     if (identity.kind !== 'proof' || identity.generation !== session.generation) return [];
-    const parts = identity.name.slice(proofCookiePrefix.length).split('_');
+    const parts = identity.name.slice(proofPrefix.length).split('_');
     if (parts[1] !== 'c') return [];
     const proof = proofForSession(session, 'complaint-moderation-mutation', parts[2]);
     return proof ? [proof] : [];
@@ -224,7 +256,7 @@ export function retireConsumedComplaintProof(response: NextResponse, captured: r
 }
 
 export function setAuthenticationCookie(response: NextResponse, cookie: AdminSessionCookie | AdminProofCookie) {
-  response.cookies.set(cookie.name, cookie.value, { httpOnly: true, sameSite: 'strict', secure: process.env.NODE_ENV === 'production',
+  response.cookies.set(cookie.name, cookie.value, { httpOnly: true, sameSite: 'strict', secure: shouldUseSecureCookies(),
     path: 'proofId' in cookie ? proofCookiePath : '/', expires: new Date(cookie.expiresAt) });
 }
 
@@ -233,7 +265,7 @@ export function retireProofCookie(response: NextResponse, proof: AdminProofCooki
 }
 
 function retireCookie(response: NextResponse, name: string, path: string) {
-  response.cookies.set(name, '', { httpOnly: name !== 'kira_admin_csrf', sameSite: 'strict', secure: process.env.NODE_ENV === 'production',
+  response.cookies.set(name, '', { httpOnly: name !== 'kira_admin_csrf', sameSite: 'strict', secure: shouldUseSecureCookies(),
     path, expires: new Date(0), maxAge: 0 });
 }
 

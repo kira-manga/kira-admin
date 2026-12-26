@@ -1,21 +1,8 @@
 import type { NextConfig } from 'next';
 
-const allowHttp = process.env.KIRA_ADMIN_ALLOW_HTTP === 'true';
-const csp = [
-  "default-src 'self'",
-  "base-uri 'none'",
-  "frame-ancestors 'none'",
-  "form-action 'self'",
-  "object-src 'none'",
-  "img-src 'self' data:",
-  "style-src 'self' 'unsafe-inline'",
-  "script-src 'self' 'unsafe-inline'",
-  "connect-src 'self'",
-  ...(allowHttp ? [] : ['upgrade-insecure-requests']),
-].join('; ');
+import { apiContentSecurityPolicy } from './src/lib/csp';
 
 const securityHeaders = [
-  { key: 'Content-Security-Policy', value: csp },
   { key: 'Referrer-Policy', value: 'no-referrer' },
   { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(), payment=(), usb=()' },
   { key: 'X-Content-Type-Options', value: 'nosniff' },
@@ -29,7 +16,10 @@ const nextConfig: NextConfig = {
   output: 'standalone',
   images: { unoptimized: true },
   async headers() {
-    return [{ source: '/(.*)', headers: securityHeaders }];
+    return [
+      { source: '/(.*)', headers: securityHeaders },
+      { source: '/api/(.*)', headers: [{ key: 'Content-Security-Policy', value: apiContentSecurityPolicy }] },
+    ];
   },
 };
 

@@ -1314,4 +1314,13 @@ describe('mounted Admin single DELETE and confirmed-deletion exit', () => {
     expect(container.querySelector('input[type="email"]')).not.toBeNull();
     expect(keys).not.toHaveBeenCalled(); expect(deletes()).toHaveLength(1); expect(detailReads()).toHaveLength(1);
   });
+
+  it('hides Complaints navigation and prevents rendering Complaints view when complaintsEnabled is false', async () => {
+    await act(async () => { root.render(<StrictMode><AdminApp complaintsEnabled={false} /></StrictMode>); });
+    const navLabels = [...container.querySelectorAll<HTMLButtonElement>('nav button strong')].map((el) => el.textContent);
+    expect(navLabels).toContain('Overview');
+    expect(navLabels).toContain('Sources');
+    expect(navLabels).not.toContain('Complaints');
+    expect(container.querySelector('input[name="dataScopeId"]')).toBeNull();
+  });
 });

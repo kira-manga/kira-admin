@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { adminRouteAllowed, hasSafePathSegments, isComplaintBatchPath, isMutatingMethod, routeNeedsStepUp } from '@/lib/admin-route-policy';
 import { proxyComplaintMutation } from '@/lib/server-complaint-mutation';
 import { proxyComplaintRead } from '@/lib/server-complaint-read';
-import { backendUrl } from '@/lib/server-config';
+import { backendUrl, isComplaintsEnabled } from '@/lib/server-config';
 import { requireCsrf, requireSameOrigin } from '@/lib/server-security';
 import { readAdminProof, readAdminSession, retireProofCookie, sessionFailure, type AdminProofCookie } from '@/lib/server-session';
 
@@ -106,6 +106,9 @@ async function readBoundedBody(
 async function proxy(request: Request, context: { params: Promise<{ path: string[] }> }) {
   const { path } = await context.params;
   if (!hasSafePathSegments(path) || !adminRouteAllowed(path, request.method)) {
+    return Response.json({ detail: 'Admin route is not allowed.' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });
+  }
+  if (path[0] === 'complaints' && !isComplaintsEnabled()) {
     return Response.json({ detail: 'Admin route is not allowed.' }, { status: 404, headers: { 'Cache-Control': 'no-store' } });
   }
   if (path[0] === 'complaints' && (['PATCH', 'DELETE'].includes(request.method) || request.method === 'POST' && isComplaintBatchPath(path))) return proxyComplaintMutation(request, path);

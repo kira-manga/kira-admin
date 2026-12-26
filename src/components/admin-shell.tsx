@@ -2,6 +2,7 @@
 
 import { ReactNode, useEffect, useRef, useState } from 'react';
 
+import { mediaGenerationQuery } from '@/lib/session-contract';
 import type { AdminSession, NavView } from '@/lib/types';
 import { Icon, type IconName } from './icons';
 
@@ -13,13 +14,31 @@ const navigation: Array<{ id: NavView; label: string; detail: string; icon: Icon
   { id: 'tutorials', label: 'Tutorials', detail: 'Guides & revisions', icon: 'tutorials' },
   { id: 'categories', label: 'Categories', detail: 'Library structure', icon: 'categories' },
   { id: 'media', label: 'Media', detail: 'Screenshots & assets', icon: 'media' },
-  { id: 'complaints', label: 'Complaints', detail: 'TEST search & moderation', icon: 'audit' },
+  { id: 'complaints', label: 'Complaints', detail: 'Search & moderation', icon: 'audit' },
 ];
 
-export function AdminShell({ session, view, onView, onLogout, children }: { session: AdminSession; view: NavView; onView: (view: NavView) => void; onLogout: () => void; children: ReactNode }) {
+export function AdminShell({
+  session,
+  view,
+  onView,
+  onLogout,
+  complaintsEnabled = true,
+  children,
+}: {
+  session: AdminSession;
+  view: NavView;
+  onView: (view: NavView) => void;
+  onLogout: () => void;
+  complaintsEnabled?: boolean;
+  children: ReactNode;
+}) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
-  const current = navigation.find((item) => item.id === view) ?? navigation[0];
+  const visibleNavigation = complaintsEnabled
+    ? navigation
+    : navigation.filter((item) => item.id !== 'complaints');
+  const current = visibleNavigation.find((item) => item.id === view) ?? visibleNavigation[0];
+  const manifestHref = `/api/catalog/manifest?${mediaGenerationQuery}=${encodeURIComponent(session.generation)}`;
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -41,7 +60,7 @@ export function AdminShell({ session, view, onView, onLogout, children }: { sess
         <button className="mobile-close" type="button" onClick={() => setMobileOpen(false)} aria-label="Close navigation"><Icon name="close" /></button>
         <nav>
           <p>WORKSPACE</p>
-          {navigation.map((item) => (
+          {visibleNavigation.map((item) => (
             <button key={item.id} type="button" className={view === item.id ? 'active' : ''} aria-current={view === item.id ? 'page' : undefined} onClick={() => { onView(item.id); setMobileOpen(false); }}>
               <span><Icon name={item.icon} /></span><div><strong>{item.label}</strong><small>{item.detail}</small></div>
             </button>
@@ -59,7 +78,7 @@ export function AdminShell({ session, view, onView, onLogout, children }: { sess
         <header className="topbar">
           <button ref={menuButtonRef} className="menu-button" type="button" onClick={() => setMobileOpen(true)} aria-label="Open navigation" aria-expanded={mobileOpen}><Icon name="menu" /></button>
           <div><span>{current.detail}</span><h1>{current.label}</h1></div>
-          <a href="/api/catalog/manifest" target="_blank" rel="noopener noreferrer" aria-label="View live catalog"><span>View live catalog</span> <Icon name="arrow" /></a>
+          <a href={manifestHref} target="_blank" rel="noopener noreferrer" aria-label="View live catalog"><span>View live catalog</span> <Icon name="arrow" /></a>
         </header>
         <div className="workspace-content">{children}</div>
       </main>
