@@ -7,7 +7,7 @@ import { createSessionFixture, fixtureSigningSecret, signedRequestHeaders } from
 import { otherGeneration, otherProofId } from '@/test/auth-fixture';
 import { sessionGenerationHeader, stepUpProofIdHeader } from './session-contract';
 import { activeSessionCookiePrefix, capturedComplaintProofs, captureSessionCookies, cookieHeaderLimit, hostSessionCookiePrefix, issueAdminProof, issueAdminSession, proofCookieLimit, proofCookiePrefix, readAdminProof, readAdminSession, readOptionalComplaintProof, requireCookieCapacity,
-  retireCapturedCookies, retireProofCookie, secureProofCookiePrefix, sessionCookieLimit, sessionCookiePrefix, setAuthenticationCookie, useSecureCookies, type AdminSessionCookie } from './server-session';
+  retireCapturedCookies, retireProofCookie, secureProofCookiePrefix, sessionCookieLimit, sessionCookiePrefix, setAuthenticationCookie, shouldUseSecureCookies, type AdminSessionCookie } from './server-session';
 
 const proofToken = 'A'.repeat(43);
 const expiry = () => new Date(Date.now() + 300_000).toISOString();
@@ -221,7 +221,7 @@ describe('__Host- and __Secure- production cookie prefixes with local HTTP fallb
   it('uses __Host- for session cookies and __Secure- for /api proof cookies in production HTTPS mode and rejects unprefixed cookies', () => {
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('KIRA_ADMIN_ORIGIN', 'https://admin.example.test');
-    expect(useSecureCookies()).toBe(true);
+    expect(shouldUseSecureCookies()).toBe(true);
 
     const session = createSessionFixture();
     const proof = proofFor(session);
@@ -259,7 +259,7 @@ describe('__Host- and __Secure- production cookie prefixes with local HTTP fallb
     { label: '127.0.0.1 HTTP origin', env: { NODE_ENV: 'production', KIRA_ADMIN_ORIGIN: 'http://127.0.0.1:18082' } },
   ])('falls back cleanly to unprefixed non-Secure cookies for $label', ({ env }) => {
     for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
-    expect(useSecureCookies()).toBe(false);
+    expect(shouldUseSecureCookies()).toBe(false);
 
     const session = createSessionFixture();
     const proof = proofFor(session);

@@ -61,8 +61,6 @@ export function AdminApp({ complaintsEnabled = true }: { complaintsEnabled?: boo
     }
   }, [owner]);
   useEffect(() => {
-    // The state update happens after the external session request resolves.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     void refreshSession();
   }, [refreshSession]);
 

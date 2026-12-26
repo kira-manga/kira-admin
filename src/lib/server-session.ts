@@ -11,7 +11,7 @@ export const hostSessionCookiePrefix = `__Host-${sessionCookiePrefix}`;
 export const secureProofCookiePrefix = `__Secure-${proofCookiePrefix}`;
 export const proofCookiePath = '/api';
 
-export function useSecureCookies(): boolean {
+export function shouldUseSecureCookies(): boolean {
   if (process.env.NODE_ENV !== 'production') return false;
   if (process.env.KIRA_ADMIN_SECURE_COOKIES === 'false') return false;
   if (process.env.KIRA_ADMIN_ALLOW_HTTP === 'true') return false;
@@ -21,11 +21,11 @@ export function useSecureCookies(): boolean {
 }
 
 export function activeSessionCookiePrefix(): string {
-  return useSecureCookies() ? hostSessionCookiePrefix : sessionCookiePrefix;
+  return shouldUseSecureCookies() ? hostSessionCookiePrefix : sessionCookiePrefix;
 }
 
 export function activeProofCookiePrefix(): string {
-  return useSecureCookies() ? secureProofCookiePrefix : proofCookiePrefix;
+  return shouldUseSecureCookies() ? secureProofCookiePrefix : proofCookiePrefix;
 }
 
 export function sessionCookieName(generation: string): string {
@@ -256,7 +256,7 @@ export function retireConsumedComplaintProof(response: NextResponse, captured: r
 }
 
 export function setAuthenticationCookie(response: NextResponse, cookie: AdminSessionCookie | AdminProofCookie) {
-  response.cookies.set(cookie.name, cookie.value, { httpOnly: true, sameSite: 'strict', secure: useSecureCookies(),
+  response.cookies.set(cookie.name, cookie.value, { httpOnly: true, sameSite: 'strict', secure: shouldUseSecureCookies(),
     path: 'proofId' in cookie ? proofCookiePath : '/', expires: new Date(cookie.expiresAt) });
 }
 
@@ -265,7 +265,7 @@ export function retireProofCookie(response: NextResponse, proof: AdminProofCooki
 }
 
 function retireCookie(response: NextResponse, name: string, path: string) {
-  response.cookies.set(name, '', { httpOnly: name !== 'kira_admin_csrf', sameSite: 'strict', secure: useSecureCookies(),
+  response.cookies.set(name, '', { httpOnly: name !== 'kira_admin_csrf', sameSite: 'strict', secure: shouldUseSecureCookies(),
     path, expires: new Date(0), maxAge: 0 });
 }
 
