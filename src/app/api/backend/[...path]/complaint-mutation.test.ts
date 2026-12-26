@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { issueAdminProof, type AdminProofCookie, type AdminSessionCookie } from '@/lib/server-session';
 import type { ComplaintMutationOperation } from '@/lib/complaint-mutation-wire';
+import { LIVE_SCOPE_ID } from '@/lib/complaint-scope';
 import { prepareComplaintBatchStatusRequest } from '@/lib/complaint-batch-status-wire';
 import { sessionGenerationHeader, stepUpProofIdHeader } from '@/lib/session-contract';
 import { appliedResponse, complaintId, complaintScope, deletedResponse, grantA, grantB, mutationRequest, problemResponse } from '@/test/complaint-mutation-fixture';
@@ -524,17 +525,25 @@ describe('actual bounded single complaint DELETE connection', () => {
   });
 
   it('refuses nonempty bodies and exact-route/query/precondition/session/framing violations before dispatch', async () => {
+    fetchMock.mockResolvedValueOnce(deletedResponse());
+    const liveResponse = await invoke({ operation: 'delete', query: `?dataScopeId=${LIVE_SCOPE_ID}` });
+    expect(liveResponse.status).toBe(204);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][0]).toBe(`http://backend:8080/api/v1/admin/complaints/${complaintId}?dataScopeId=${LIVE_SCOPE_ID}`);
+    fetchMock.mockReset();
+
     const tag = mutationRequest('delete').headers['If-Match'];
     const cases: Array<[Parameters<typeof invoke>[0], number]> = [
       [{ body: ' ' }, 400], [{ body: '{}' }, 400], [{ body: '\r\n' }, 400], [{ body: new Uint8Array([0]) }, 400],
       [{ path: `/api/backend/complaints/${complaintId}/delete` }, 404], [{ path: `/api/backend/complaints/%31${complaintId.slice(1)}` }, 404],
       [{ query: `?dataScopeId=${complaintScope}&cascade=true` }, 400], [{ query: `?dataScopeId=${complaintScope}&dataScopeId=${complaintScope}` }, 400],
-      [{ query: '?dataScopeId=00000000-0000-0000-0000-000000000000' }, 400], [{ headers: { Origin: 'https://outside.example.test' } }, 403],
+      [{ query: '?dataScopeId=12345678-1234-3234-8234-123456789abc' }, 400], [{ headers: { Origin: 'https://outside.example.test' } }, 403],
       [{ remove: ['X-Kira-CSRF'] }, 403], [{ remove: [sessionGenerationHeader] }, 401],
       [{ headers: { [sessionGenerationHeader]: createSessionFixture(session.token).generation } }, 401],
       [{ remove: ['If-Match'] }, 428], [{ headers: { 'If-Match': `W/${tag}` } }, 412], [{ headers: { 'If-Match': '*' } }, 412],
       [{ headers: { 'If-Match': `${tag}, ${tag}` } }, 412], [{ headers: { 'If-Match': `"complaint-${complaintId}-v9223372036854775808"` } }, 412],
       [{ headers: { 'If-None-Match': '*' } }, 400], [{ headers: { 'X-Kira-Idempotency-Key': `${grantA}, ${grantB}` } }, 400],
+      [{ headers: { 'X-Kira-Idempotency-Key': LIVE_SCOPE_ID } }, 400],
       [{ headers: { 'X-Kira-Complaint-Contract': '1, 1' } }, 400], [{ headers: { 'Content-Type': 'text/plain' } }, 415],
       [{ headers: { 'Content-Encoding': 'gzip' } }, 415], [{ headers: { 'Content-Length': '1' } }, 400],
       [{ headers: { 'Content-Length': '0', 'Transfer-Encoding': 'chunked' } }, 400], [{ headers: { 'Transfer-Encoding': 'gzip' } }, 400],

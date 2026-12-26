@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { complaintId, complaintScope } from '@/test/complaint-mutation-fixture';
 import { searchContent, searchCursor, searchNotice, searchNoticeId, searchPage, searchVersion } from '@/test/complaint-search-fixture';
 import { ComplaintReadWireError, decodeComplaintAdminPage } from './complaint-read-wire';
+import { LIVE_SCOPE_ID } from './complaint-scope';
 import { ComplaintSearchWireError, isComplaintSearchCursor, parseComplaintAdminSearchBody, prepareComplaintAdminSearch } from './complaint-search-wire';
 
 const bytes = (value: string) => new TextEncoder().encode(value);
@@ -17,6 +18,8 @@ describe('closed backend-bound complaint search request', () => {
     expect(defaults).toEqual({ dataScopeId: complaintScope, text: '', status: null, type: null, ownership: null,
       updatedFrom: null, updatedBefore: null, sort: 'UPDATED_DESC', limit: 50, cursor: null });
     expect(parse(`{"dataScopeId":"${complaintScope}"}`)).toEqual(defaults);
+    expect(prepareComplaintAdminSearch({ dataScopeId: LIVE_SCOPE_ID }).dataScopeId).toBe(LIVE_SCOPE_ID);
+    expect(parse(`{"dataScopeId":"${LIVE_SCOPE_ID}"}`).dataScopeId).toBe(LIVE_SCOPE_ID);
     const selected = prepareComplaintAdminSearch({ dataScopeId: complaintScope, text: ' \u2007query\r\ntext\u00a0 ', status: 'OPEN', type: 'CUSTOM',
       ownership: 'INSTALLATION', updatedFrom: '0001-01-01T00:00:00.1Z', updatedBefore: '9999-12-31T23:59:59.999999Z', limit: 1, cursor: searchCursor });
     expect(parse(JSON.stringify(selected))).toEqual(selected);
@@ -51,7 +54,7 @@ describe('closed backend-bound complaint search request', () => {
   });
 
   it('refuses unsupported scope/enums/sort and invalid UTC calendar/range values', () => {
-    for (const fields of [{ dataScopeId: 'ABCDEFAB-1111-4111-8111-111111111111' }, { dataScopeId: searchNoticeId }, { dataScopeId: '00000000-0000-0000-0000-000000000000' },
+    for (const fields of [{ dataScopeId: 'ABCDEFAB-1111-4111-8111-111111111111' }, { dataScopeId: searchNoticeId }, { dataScopeId: '12345678-1234-3234-8234-123456789abc' },
       { status: 'UNKNOWN' }, { ownership: 'LEGACY_UNCLAIMED' }, { type: 'FUTURE' }, { sort: 'CREATED_ASC' },
       ...['0000-01-01T00:00:00Z', '2025-02-29T00:00:00Z', '2026-04-31T00:00:00Z', '2026-09-20T24:00:00Z',
         '2026-09-20T00:00:60Z', '2026-09-20T00:00:00.1234567Z', '2026-09-20T00:00:00+00:00'].map((updatedFrom) => ({ updatedFrom })),

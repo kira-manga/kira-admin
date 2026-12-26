@@ -774,7 +774,15 @@ process.stdout.write(JSON.stringify({
 def verify_smoke_headers(headers):
     normalized = {key.lower(): value for key, value in headers.items()}
     csp = normalized.get('content-security-policy', '')
+    script_directives = [
+        tokens[1:]
+        for part in csp.split(';')
+        if (tokens := part.strip().split()) and tokens[0].lower() == 'script-src'
+    ]
+    script_src = script_directives[0] if len(script_directives) == 1 else []
+    has_nonce = any(re.fullmatch(r"'nonce-[A-Za-z0-9+/=]+'", token) for token in script_src)
     need("default-src 'self'" in csp and "frame-ancestors 'none'" in csp
+         and has_nonce and "'strict-dynamic'" in script_src and "'unsafe-inline'" not in script_src
          and normalized.get('x-content-type-options') == 'nosniff'
          and normalized.get('x-frame-options') == 'DENY'
          and normalized.get('referrer-policy') == 'no-referrer'

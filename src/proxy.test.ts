@@ -34,6 +34,7 @@ describe('nonce-based CSP proxy', () => {
   it('attaches a fresh per-request nonce CSP to both forwarded request headers and response headers', () => {
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('KIRA_ADMIN_ALLOW_HTTP', undefined);
+    vi.stubEnv('KIRA_ADMIN_ORIGIN', 'https://admin.example.test');
 
     const first = proxy(new NextRequest('https://admin.example.test/'));
     const second = proxy(new NextRequest('https://admin.example.test/does-not-exist'));
@@ -53,14 +54,35 @@ describe('nonce-based CSP proxy', () => {
     expect(second.headers.get('x-middleware-request-content-security-policy')).toBe(secondCsp);
   });
 
-  it('omits upgrade-insecure-requests when KIRA_ADMIN_ALLOW_HTTP=true and skips API/static routes in matcher', () => {
+  it('omits upgrade-insecure-requests when KIRA_ADMIN_ALLOW_HTTP=true and skips API/static routes in matcher without prefetch exemptions', () => {
     vi.stubEnv('NODE_ENV', 'production');
     vi.stubEnv('KIRA_ADMIN_ALLOW_HTTP', 'true');
+    vi.stubEnv('KIRA_ADMIN_ORIGIN', 'https://admin.example.test');
 
     const response = proxy(new NextRequest('http://127.0.0.1:3100/'));
     const csp = response.headers.get('content-security-policy') ?? '';
     expect(csp).not.toContain('upgrade-insecure-requests');
     expect(csp).toContain("'strict-dynamic'");
     expect(config.matcher[0].source).toBe('/((?!api|_next/static|_next/image|favicon.ico).*)');
+    expect((config.matcher[0] as { missing?: unknown }).missing).toBeUndefined();
+  });
+
+  it('omits upgrade-insecure-requests in NODE_ENV=development and when KIRA_ADMIN_ORIGIN uses http://', () => {
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('KIRA_ADMIN_ALLOW_HTTP', undefined);
+    vi.stubEnv('KIRA_ADMIN_ORIGIN', 'https://admin.example.test');
+
+    const devCsp = proxy(new NextRequest('http://localhost:3100/')).headers.get('content-security-policy') ?? '';
+    expect(devCsp).not.toContain('upgrade-insecure-requests');
+    expect(devCsp).toContain("'unsafe-eval'");
+
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('KIRA_ADMIN_ALLOW_HTTP', undefined);
+    vi.stubEnv('KIRA_ADMIN_ORIGIN', 'http://127.0.0.1:3100');
+
+    const httpOriginCsp = proxy(new NextRequest('http://127.0.0.1:3100/')).headers.get('content-security-policy') ?? '';
+    expect(httpOriginCsp).not.toContain('upgrade-insecure-requests');
+    expect(httpOriginCsp).not.toContain("'unsafe-eval'");
+    expect(httpOriginCsp).toContain("'strict-dynamic'");
   });
 });

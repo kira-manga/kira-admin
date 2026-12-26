@@ -37,6 +37,31 @@ async function setScenario(scenario) {
   }
 }
 
+function assertNonceCsp(csp, label) {
+  if (!csp) {
+    throw new Error(`[${label}] Missing Content-Security-Policy header`);
+  }
+  const scriptDirectives = csp
+    .split(';')
+    .map((part) => part.trim().split(/\s+/).filter(Boolean))
+    .filter((tokens) => tokens[0]?.toLowerCase() === 'script-src');
+  if (scriptDirectives.length !== 1) {
+    throw new Error(`[${label}] Expected exactly one script-src directive in CSP: ${csp}`);
+  }
+  const tokens = scriptDirectives[0].slice(1);
+  const nonces = tokens.filter((token) => /^'nonce-[A-Za-z0-9+/=]+'$/.test(token));
+  if (nonces.length !== 1) {
+    throw new Error(`[${label}] Expected a single nonce in script-src: ${csp}`);
+  }
+  if (!tokens.includes("'strict-dynamic'")) {
+    throw new Error(`[${label}] Missing 'strict-dynamic' in script-src: ${csp}`);
+  }
+  if (tokens.includes("'unsafe-inline'")) {
+    throw new Error(`[${label}] Forbidden 'unsafe-inline' in script-src: ${csp}`);
+  }
+  return nonces[0];
+}
+
 async function waitUntil(page, predicate, timeoutMs = 15_000, label = 'condition') {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -207,13 +232,19 @@ async function main() {
   try {
     await setScenario('populated');
 
-    // 1. Desktop unauthenticated screens: Login default, Login error, 404
+    // 1. Desktop unauthenticated screens: Login default, Login error, 404 + CSP & manifest fail-closed checks
     {
       const desktop = await createAuditedContext(browser, { width: 1440, height: 900 });
       const { page } = desktop;
-      await page.goto(APP_URL, { waitUntil: 'networkidle' });
+      const homeResponse = await page.goto(APP_URL, { waitUntil: 'networkidle' });
+      const homeNonce = assertNonceCsp(homeResponse?.headers()['content-security-policy'], 'GET /');
       await page.waitForSelector('.login-card', { timeout: 15_000 });
       await capture(desktop, '01-login-default-desktop', { route: '/' });
+
+      const unauthManifest = await fetch(`${APP_URL}/api/catalog/manifest`, { redirect: 'manual' });
+      if (unauthManifest.status !== 401) {
+        throw new Error(`Expected unauthenticated /api/catalog/manifest to return HTTP 401, got ${unauthManifest.status}`);
+      }
 
       desktop.setExpectedHttpError('status of 401');
       await page.fill('input[type="email"]', 'operator@kiramanga.me');
@@ -224,7 +255,11 @@ async function main() {
       desktop.setExpectedHttpError(null);
 
       desktop.setExpectedHttpError('status of 404');
-      await page.goto(`${APP_URL}/does-not-exist`, { waitUntil: 'networkidle' });
+      const notFoundResponse = await page.goto(`${APP_URL}/does-not-exist`, { waitUntil: 'networkidle' });
+      const notFoundNonce = assertNonceCsp(notFoundResponse?.headers()['content-security-policy'], 'GET /does-not-exist');
+      if (homeNonce === notFoundNonce) {
+        throw new Error(`Expected distinct CSP nonces across / and /does-not-exist, got identical ${homeNonce}`);
+      }
       await page.waitForSelector('.not-found-panel', { timeout: 10_000 });
       await capture(desktop, '03-not-found-desktop', { route: '/does-not-exist' });
       desktop.setExpectedHttpError(null);
@@ -237,6 +272,23 @@ async function main() {
       const { page } = desktop;
       await setScenario('populated');
       await login(page);
+
+      const manifestHref = await page.locator('a[aria-label="View live catalog"]').getAttribute('href');
+      if (!manifestHref || !manifestHref.startsWith('/api/catalog/manifest?sessionGeneration=')) {
+        throw new Error(`Expected authenticated live catalog link with sessionGeneration, got ${manifestHref}`);
+      }
+      const authManifest = await desktop.context.request.get(`${APP_URL}${manifestHref}`);
+      if (authManifest.status() !== 200) {
+        throw new Error(`Expected authenticated ${manifestHref} to return HTTP 200, got ${authManifest.status()}`);
+      }
+      const authManifestType = authManifest.headers()['content-type'] || '';
+      if (!authManifestType.toLowerCase().includes('application/json')) {
+        throw new Error(`Expected authenticated ${manifestHref} JSON content-type, got ${authManifestType}`);
+      }
+      const authManifestBody = await authManifest.json();
+      if (!authManifestBody || !Array.isArray(authManifestBody.sources)) {
+        throw new Error(`Expected authenticated ${manifestHref} to return JSON with a sources array`);
+      }
 
       // Overview (populated)
       await capture(desktop, '04-overview-populated-desktop', { route: '#overview' });

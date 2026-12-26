@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { LIVE_SCOPE_ID } from '@/lib/complaint-scope';
 import { issueAdminProof, type AdminProofCookie, type AdminSessionCookie } from '@/lib/server-session';
 import { sessionGenerationHeader } from '@/lib/session-contract';
 import { complaintId, complaintScope } from '@/test/complaint-mutation-fixture';
@@ -93,11 +94,20 @@ describe('actual bounded scope statistics BFF and shared read custody', () => {
     expect(fetchMock).toHaveBeenCalledOnce(); expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('rejects aliases, non-TEST or extra queries, missing G, contract/body/framing and mutation headers before any upstream work', async () => {
+  it('rejects aliases, invalid or extra queries, missing G, contract/body/framing and mutation headers before any upstream work', async () => {
+    const live = statsFixture(); live.dataScopeId = LIVE_SCOPE_ID;
+    fetchMock.mockResolvedValueOnce(statsResponse(statsDocument(live)));
+    const liveResponse = await invoke('stats', { query: `?dataScopeId=${LIVE_SCOPE_ID}` });
+    expect(liveResponse.status).toBe(200);
+    expect(await liveResponse.text()).toBe(statsDocument(live));
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][0]).toBe(`http://backend:8080/api/v1/admin/complaints/stats?dataScopeId=${LIVE_SCOPE_ID}`);
+    fetchMock.mockReset();
+
     const cases: Array<[Parameters<typeof invoke>[1], number]> = [
       [{ pathname: '/api/backend/complaints/st%61ts' }, 404], [{ path: ['complaints', 'Stats'] }, 404],
       [{ path: ['complaints', 'stats', 'detail'] }, 404], [{ method: 'POST' }, 404], [{ method: 'PATCH' }, 404], [{ method: 'DELETE' }, 404],
-      [{ query: '' }, 400], [{ query: '?' }, 400], [{ query: '?dataScopeId=00000000-0000-0000-0000-000000000000' }, 400],
+      [{ query: '' }, 400], [{ query: '?' }, 400], [{ query: '?dataScopeId=12345678-1234-3234-8234-123456789abc' }, 400],
       [{ query: '?dataScopeId=ABCDEFAB-1234-4234-8234-123456789ABC' }, 400],
       [{ query: `?dataScopeId=%32${complaintScope.slice(1)}` }, 400], [{ query: `?dataScopeId=${complaintScope}&dataScopeId=${complaintScope}` }, 400],
       ...['text=private', 'status=OPEN', 'cursor=private', 'limit=50', 'sort=UPDATED_DESC'].map((extra) => [{ query: `?dataScopeId=${complaintScope}&${extra}` }, 400] as [Parameters<typeof invoke>[1], number]),

@@ -33,7 +33,7 @@ export function OverviewView({ onNavigate }: { onNavigate: (view: NavView) => vo
       });
     return () => { active = false; controller.abort(); };
   }, []);
-  if (error) return <div className="notice notice-error">{error}</div>;
+  if (error) return <div className="notice notice-error" role="alert">{error}</div>;
   if (!data) return <Spinner label="Loading source operations" />;
 
   const active = data.sources.filter((source) => source.status === 'active').length;

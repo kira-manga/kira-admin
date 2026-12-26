@@ -1,3 +1,5 @@
+import { isComplaintDataScopeId } from './complaint-scope';
+
 const mutatingMethods = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const canonicalUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const positiveInt = /^[1-9][0-9]*$/;
@@ -32,11 +34,10 @@ export function isComplaintBatchPath(path: readonly string[]) {
   return path.length === 2 && path[0] === 'complaints' && path[1] === 'batch';
 }
 
-/** Exact raw query only. A TEST scope's syntax never establishes activation or authority. */
+/** Exact raw query only. A scope's syntax never establishes activation or authority. */
 export function isComplaintDetailQuery(search: string) {
   const scope = search.slice('?dataScopeId='.length);
-  return search.length === 49 && search.startsWith('?dataScopeId=') && canonicalUuid.test(scope)
-    && scope[14] === '4' && '89ab'.includes(scope[19]);
+  return search.length === 49 && search.startsWith('?dataScopeId=') && isComplaintDataScopeId(scope);
 }
 
 export function isMutatingMethod(method: string) {

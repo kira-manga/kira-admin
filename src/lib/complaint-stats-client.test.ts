@@ -5,6 +5,7 @@ import { complaintScope } from '@/test/complaint-mutation-fixture';
 import { statsDocument, statsFixture, statsResponse, statsTotal } from '@/test/complaint-stats-fixture';
 import { captureAdminSession } from './client-api';
 import { fetchComplaintAdminStats } from './complaint-read-client';
+import { LIVE_SCOPE_ID } from './complaint-scope';
 
 const fetchMock = vi.fn<typeof fetch>();
 const bytes = (value: string) => new TextEncoder().encode(value);
@@ -34,7 +35,14 @@ describe('fixed same-origin scope statistics client', () => {
   });
 
   it('rejects invalid scope or scope echo and distinguishes local expiry from backend denial without consuming error bytes or session ownership', async () => {
-    for (const dataScopeId of ['', '00000000-0000-0000-0000-000000000000', `${complaintScope}&limit=50`, 'ABCDEFAB-1234-4234-8234-123456789ABC']) {
+    const liveFixture = statsFixture(); liveFixture.dataScopeId = LIVE_SCOPE_ID;
+    fetchMock.mockResolvedValueOnce(statsResponse(statsDocument(liveFixture)));
+    expect((await fetchComplaintAdminStats({ dataScopeId: LIVE_SCOPE_ID, signal: new AbortController().signal })).dataScopeId).toBe(LIVE_SCOPE_ID);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][0]).toBe(`/api/backend/complaints/stats?dataScopeId=${LIVE_SCOPE_ID}`);
+    fetchMock.mockReset();
+
+    for (const dataScopeId of ['', '12345678-1234-3234-8234-123456789abc', `${complaintScope}&limit=50`, 'ABCDEFAB-1234-4234-8234-123456789ABC']) {
       await expect(fetchComplaintAdminStats({ dataScopeId, signal: new AbortController().signal })).rejects.toMatchObject({ reason: 'INVALID_RESPONSE' });
     }
     expect(fetchMock).not.toHaveBeenCalled();

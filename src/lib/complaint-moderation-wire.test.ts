@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { decodeComplaintModerationApplied, prepareComplaintModerationRequest, type ComplaintModerationChange, type ComplaintModerationTarget } from './complaint-moderation-wire';
 import { ComplaintMutationWireError } from './complaint-mutation-wire';
+import { LIVE_SCOPE_ID } from './complaint-scope';
 
 const id = '12345678-1234-5234-8234-123456789abc';
 const scope = 'a9439d39-0ef2-4d30-8eb6-324486a9d36e';
@@ -73,7 +74,10 @@ describe('Admin status, closure and single-delete request capture', () => {
     ]) {
       expect(() => prepareComplaintModerationRequest(forged as ComplaintModerationTarget, change, scope, key)).toThrow(ComplaintMutationWireError);
     }
-    for (const [invalidScope, invalidKey] of [['00000000-0000-0000-0000-000000000000', key], [scope, id], [`${scope}&extra=1`, key], [scope, `${key}\n`]]) {
+    const liveRequest = prepareComplaintModerationRequest(target, change, LIVE_SCOPE_ID, key);
+    expect(liveRequest.dataScopeId).toBe(LIVE_SCOPE_ID);
+    expect(liveRequest.path).toBe(`/api/v1/admin/complaints/${id}/status?dataScopeId=${LIVE_SCOPE_ID}`);
+    for (const [invalidScope, invalidKey] of [['12345678-1234-3234-8234-123456789abc', key], [scope, LIVE_SCOPE_ID], [scope, id], [`${scope}&extra=1`, key], [scope, `${key}\n`]]) {
       expect(() => prepareComplaintModerationRequest(target, change, invalidScope, invalidKey)).toThrow(ComplaintMutationWireError);
     }
   });

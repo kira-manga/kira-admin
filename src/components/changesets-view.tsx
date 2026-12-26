@@ -203,7 +203,7 @@ export function ChangesetsView({ onSessionExpired }: { onSessionExpired?: () => 
     setOpen({ ...open, operationsText: JSON.stringify([...current, next], null, 2) });
   }
 
-  if (!items) return error ? <div className="notice notice-error">{error}</div> : <Spinner label="Loading changesets" />;
+  if (!items) return error ? <div className="notice notice-error" role="alert">{error}</div> : <Spinner label="Loading changesets" />;
 
   return (
     <div className="view-stack">

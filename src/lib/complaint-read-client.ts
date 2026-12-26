@@ -1,6 +1,7 @@
 import { isComplaintDetailPath, isComplaintDetailQuery } from './admin-route-policy';
 import { ApiError, authenticatedFetch } from './client-api';
 import { ComplaintReadWireError, decodeComplaintAdminDetail, decodeComplaintAdminPage, type ParsedComplaintAdminDetail, type ParsedComplaintAdminPage } from './complaint-read-wire';
+import { isComplaintDataScopeId } from './complaint-scope';
 import { prepareComplaintAdminSearch, type ComplaintAdminSearchInput, type ComplaintAdminSearchQuery } from './complaint-search-wire';
 import { decodeComplaintAdminStats, type ParsedComplaintAdminStats } from './complaint-stats-wire';
 
@@ -27,7 +28,7 @@ export class ComplaintReadClientError extends Error {
 export async function fetchComplaintAdminDetail({ id, dataScopeId, signal }: ComplaintAdminDetailRequest): Promise<ParsedComplaintAdminDetail> {
   if (signal.aborted) throw cancelled();
   const query = `?dataScopeId=${dataScopeId}`;
-  if (!isComplaintDetailPath(['complaints', id]) || !isComplaintDetailQuery(query)) throw new ComplaintReadClientError('INVALID_RESPONSE');
+  if (!isComplaintDetailPath(['complaints', id]) || !isComplaintDataScopeId(dataScopeId) || !isComplaintDetailQuery(query)) throw new ComplaintReadClientError('INVALID_RESPONSE');
   return fetchComplaintRead(signal, `/api/backend/complaints/${id}${query}`, undefined, 32_768, (response) => decodeComplaintAdminDetail(id, response));
 }
 
@@ -43,7 +44,7 @@ export async function fetchComplaintAdminSearch(input: ComplaintAdminSearchInput
 export async function fetchComplaintAdminStats({ dataScopeId, signal }: Readonly<{ dataScopeId: string; signal: AbortSignal }>): Promise<ParsedComplaintAdminStats> {
   if (signal.aborted) throw cancelled();
   const query = `?dataScopeId=${dataScopeId}`;
-  if (!isComplaintDetailQuery(query)) throw new ComplaintReadClientError('INVALID_RESPONSE');
+  if (!isComplaintDataScopeId(dataScopeId) || !isComplaintDetailQuery(query)) throw new ComplaintReadClientError('INVALID_RESPONSE');
   return fetchComplaintRead(signal, `/api/backend/complaints/stats${query}`, undefined, 2_097_152, (response) => decodeComplaintAdminStats(dataScopeId, response));
 }
 

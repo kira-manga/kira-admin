@@ -1,5 +1,6 @@
 import { prepareComplaintSearchText, type ComplaintContentType } from './complaint-content-editor';
-import { isCsrfToken, isSessionSelector } from './session-contract';
+import { isComplaintDataScopeId } from './complaint-scope';
+import { isCsrfToken } from './session-contract';
 
 export const complaintSearchStatuses = ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED', 'PLANNED', 'PINNED', 'NOT_PLANNED'] as const;
 export const complaintSearchTypes: readonly ComplaintContentType[] = ['TECHNICAL', 'LANGUAGES', 'SITES_ADD', 'SITE_ERROR', 'FEATURES', 'CUSTOM'];
@@ -42,7 +43,7 @@ function dateKey(value: string): string {
 /** Detached, bounded in-memory selection. It grants no TEST/ADMIN authority and contains no credentials. */
 export function prepareComplaintAdminSearch(input: ComplaintAdminSearchInput): ComplaintAdminSearchQuery {
   try {
-    if (!input || Object.keys(input).some((key) => !keys.has(key)) || !isSessionSelector(input.dataScopeId)) return invalid();
+    if (!input || Object.keys(input).some((key) => !keys.has(key)) || !isComplaintDataScopeId(input.dataScopeId)) return invalid();
     const text = input.text === undefined ? '' : input.text;
     if (typeof text !== 'string' || text.length > 32_768) return invalid();
     const status = input.status ?? null, type = input.type ?? null, ownership = input.ownership ?? null;
