@@ -126,8 +126,8 @@ export async function GET(request: Request): Promise<Response> {
     }
 
     // Proxy-local decoded-byte budget, not a backend publication-size limit.
-    // One fixed buffer avoids unbounded chunk-list bookkeeping or retained backing buffers.
-    const bytes = new Uint8Array(maximumBodyBytes);
+    // Accumulate bounded chunks so typical manifests do not eagerly allocate the full 5 MiB ceiling.
+    const chunks: Uint8Array[] = [];
     let size = 0;
     reader = upstream.body.getReader();
     while (true) {
@@ -135,12 +135,19 @@ export async function GET(request: Request): Promise<Response> {
       const chunk = await reader.read();
       checkActive();
       if (chunk.done) break;
+      if (chunk.value.byteLength === 0) continue;
       if (chunk.value.byteLength > maximumBodyBytes - size) return unavailable(502);
-      bytes.set(chunk.value, size);
+      chunks.push(chunk.value);
       size += chunk.value.byteLength;
     }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
     consumed = true;
-    return new Response(bytes.subarray(0, size), { status: 200, headers: responseHeaders(upstream) });
+    return new Response(bytes, { status: 200, headers: responseHeaders(upstream) });
   } catch {
     // Body failures can be AbortError even when the deadline caused the abort.
     return unavailable(controller.signal.reason === deadlineReason ? 504 : 502);

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { LIVE_SCOPE_ID } from '@/lib/complaint-scope';
 import { issueAdminProof, type AdminSessionCookie, type AdminProofCookie } from '@/lib/server-session';
 import { sessionGenerationHeader } from '@/lib/session-contract';
 import { createSessionFixture, fixtureSigningSecret } from '@/test/server-session-fixture';
@@ -84,11 +85,19 @@ describe('read-only complaint detail BFF connection', () => {
   });
 
   it('refuses non-detail routes, mutations, nonliteral/duplicate scopes and missing sessions before upstream work', async () => {
+    fetchMock.mockResolvedValueOnce(upstream());
+    const liveResponse = await proxy({ query: `?dataScopeId=${LIVE_SCOPE_ID}` });
+    expect(liveResponse.status).toBe(200);
+    await liveResponse.body?.cancel();
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][0]).toBe(`http://backend:8080/api/v1/admin/complaints/${id}?dataScopeId=${LIVE_SCOPE_ID}`);
+    fetchMock.mockReset();
+
     for (const options of [
       { path: ['complaints', 'search'], method: 'POST' as const },
       { path: ['complaints', id, 'status'] }, { path: ['complaints', id.toUpperCase()] },
       { method: 'DELETE' as const }, { query: '' }, { query: `?dataScopeId=${scope}&dataScopeId=${scope}` },
-      { query: '?dataScopeId=00000000-0000-0000-0000-000000000000' }, { query: `?dataScopeId=%38${scope.slice(1)}` },
+      { query: '?dataScopeId=12345678-1234-3234-8234-123456789abc' }, { query: `?dataScopeId=%38${scope.slice(1)}` },
     ]) expect((await proxy(options)).status).toBeGreaterThanOrEqual(400);
     cookieBoundary.values.delete(session.name);
     const localFailure = await proxy();

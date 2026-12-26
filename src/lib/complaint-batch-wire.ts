@@ -1,6 +1,7 @@
 import type { ComplaintModerationTarget, ComplaintStatusTarget } from './complaint-moderation-wire';
 import { complaintActionVersion, ComplaintMutationWireError, decodeComplaintMutationProblem, validateComplaintMutationResponse, type ComplaintMutationOutcome, type ComplaintMutationResponse } from './complaint-mutation-wire';
 import { readComplaintJsonString, readComplaintLongToken } from './complaint-read-wire';
+import { isComplaintDataScopeId } from './complaint-scope';
 import { isSessionSelector } from './session-contract';
 
 export const complaintBatchStatuses: readonly ComplaintStatusTarget[] = ['OPEN', 'IN_PROGRESS', 'PLANNED', 'RESOLVED', 'NOT_PLANNED'];
@@ -105,7 +106,7 @@ function parseBody(body: string, expectedAction?: ComplaintBatchRequest['action'
 
 /** BFF/capture validation preserves the original valid body bytes, including order/formatting. */
 function captureBatch(body: string, dataScopeId: string, idempotencyKey: string, expectedAction?: ComplaintBatchRequest['action']): ComplaintBatchRequest {
-  if (!isSessionSelector(dataScopeId) || !isSessionSelector(idempotencyKey)) throw new ComplaintMutationWireError('INVALID_CAPTURE');
+  if (!isComplaintDataScopeId(dataScopeId) || !isSessionSelector(idempotencyKey)) throw new ComplaintMutationWireError('INVALID_CAPTURE');
   const parsed = parseBody(body, expectedAction);
   return Object.freeze({ method: 'POST', path: `/api/v1/admin/complaints/batch?dataScopeId=${dataScopeId}`, dataScopeId, ...parsed, body,
     headers: Object.freeze({ 'Content-Type': 'application/json', 'X-Kira-Complaint-Contract': '1', 'X-Kira-Idempotency-Key': idempotencyKey }),

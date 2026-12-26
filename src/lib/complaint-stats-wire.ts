@@ -1,7 +1,7 @@
 import { prepareComplaintAppVersion, type ComplaintContentType } from './complaint-content-editor';
 import { ComplaintReadWireError, readComplaintJsonString, readComplaintLongToken } from './complaint-read-wire';
 import { complaintSearchStatuses, complaintSearchTypes, type ComplaintSearchStatus } from './complaint-search-wire';
-import { isSessionSelector } from './session-contract';
+import { isComplaintDataScopeId } from './complaint-scope';
 
 export const complaintStatsTypes: readonly (ComplaintContentType | null)[] = Object.freeze([...complaintSearchTypes, null]);
 export const complaintStatsOwnerships = ['INSTALLATION', 'SYSTEM'] as const;
@@ -23,7 +23,7 @@ export function decodeComplaintAdminStats(
   response: { status: number; contentType: string | null; contract: string | null; etag: string | null; body: Uint8Array },
 ): ParsedComplaintAdminStats {
   try {
-    if (!isSessionSelector(expectedScope) || response.status !== 200 || response.contract !== '1' || response.etag !== null
+    if (!isComplaintDataScopeId(expectedScope) || response.status !== 200 || response.contract !== '1' || response.etag !== null
       || response.body.byteLength < 1 || response.body.byteLength > 2_097_152
       || !response.contentType || response.contentType.length > 128 || /[\r\n]/.test(response.contentType)
       || !/^application\/json(?:[ \t]*;[ \t]*charset=utf-8)?$/i.test(response.contentType)) return invalid();

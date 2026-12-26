@@ -2,10 +2,16 @@ import { NextResponse, type NextRequest } from 'next/server';
 
 import { buildContentSecurityPolicy, generateCspNonce } from './lib/csp';
 
+function allowHttpOrigin(): boolean {
+  return process.env.NODE_ENV !== 'production'
+    || process.env.KIRA_ADMIN_ALLOW_HTTP === 'true'
+    || /^http:\/\//i.test(process.env.KIRA_ADMIN_ORIGIN?.trim() ?? '');
+}
+
 export function proxy(request: NextRequest) {
   const nonce = generateCspNonce();
   const csp = buildContentSecurityPolicy(nonce, {
-    allowHttp: process.env.KIRA_ADMIN_ALLOW_HTTP === 'true',
+    allowHttp: allowHttpOrigin(),
     isDev: process.env.NODE_ENV === 'development',
   });
 
@@ -24,10 +30,6 @@ export const config = {
   matcher: [
     {
       source: '/((?!api|_next/static|_next/image|favicon.ico).*)',
-      missing: [
-        { type: 'header', key: 'next-router-prefetch' },
-        { type: 'header', key: 'purpose', value: 'prefetch' },
-      ],
     },
   ],
 };

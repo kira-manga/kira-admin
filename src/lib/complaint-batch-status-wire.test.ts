@@ -4,6 +4,7 @@ import { batchAck, batchRequest, batchResponse, batchSecondId, batchTarget, dele
 import { complaintId, complaintKey, complaintScope, problemResponse } from '@/test/complaint-mutation-fixture';
 import { captureComplaintBatchStatusRequest, complaintBatchStatusDestination, ComplaintBatchStatusBodyError, decodeComplaintBatchStatusOutcome, prepareComplaintBatchStatusRequest, type ComplaintBatchStatusRequest } from './complaint-batch-status-wire';
 import { captureComplaintBatchDeleteRequest, captureComplaintBatchRequest, complaintBatchDestination, ComplaintBatchBodyError, decodeComplaintBatchOutcome, prepareComplaintBatchDeleteRequest, type ComplaintBatchRequest } from './complaint-batch-wire';
+import { LIVE_SCOPE_ID } from './complaint-scope';
 
 const bytes = (raw: string) => new TextEncoder().encode(raw);
 const body = (targets: unknown, change: Record<string, unknown> = {}) => JSON.stringify({ action: 'STATUS', status: 'RESOLVED', targets, ...change });
@@ -29,6 +30,11 @@ describe('closed atomic STATUS batch wire', () => {
     const raw = ` \n${body([{ id: batchSecondId, actionTag: batchTarget(batchSecondId, '7').actionTag }, pair()])}\t`;
     expect(capture(raw).body).toBe(raw);
     expect(capture(raw).targets).toEqual(request.targets);
+    const liveBatch = prepareComplaintBatchStatusRequest([batchTarget()], 'RESOLVED', LIVE_SCOPE_ID, complaintKey);
+    expect(liveBatch.dataScopeId).toBe(LIVE_SCOPE_ID);
+    expect(complaintBatchStatusDestination(liveBatch)).toBe(`/api/backend/complaints/batch?dataScopeId=${LIVE_SCOPE_ID}`);
+    expect(() => prepareComplaintBatchStatusRequest([batchTarget()], 'RESOLVED', '12345678-1234-3234-8234-123456789abc', complaintKey)).toThrow('INVALID_CAPTURE');
+    expect(() => prepareComplaintBatchStatusRequest([batchTarget()], 'RESOLVED', complaintScope, LIVE_SCOPE_ID)).toThrow('INVALID_CAPTURE');
   });
 
   it('bounds the capture to1–50 distinct ordinary targets and rejects scope, action and descriptor widening', () => {

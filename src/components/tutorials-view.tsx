@@ -108,11 +108,12 @@ export function TutorialsView() {
     setRevisionsState({ entityId: id, status: 'loading', items: [] });
   }
 
-  async function refreshSelected(targetId: string | null) {
+  async function refreshSelected(targetId: string | null, isCurrent: () => boolean) {
     await load();
+    if (!isCurrent()) return;
     if (targetId) {
       const data = await apiFetch<TutorialRevision[]>(`tutorials/${targetId}/revisions`);
-      setRevisionsState({ entityId: targetId, status: 'ready', items: data });
+      if (isCurrent()) setRevisionsState({ entityId: targetId, status: 'ready', items: data });
     }
   }
 
@@ -123,7 +124,7 @@ export function TutorialsView() {
     try {
       await action();
       if (!ticket.isCurrent()) return false;
-      await refreshSelected(targetId);
+      await refreshSelected(targetId, ticket.isCurrent);
       if (ticket.isCurrent()) setMessage(success);
       return true;
     } catch (caught) {
@@ -176,7 +177,7 @@ export function TutorialsView() {
         await apiFetch(`tutorials/${targetId}/revisions/${createdRevision.revision}/publish`, { method: 'POST' });
         if (!ticket.isCurrent()) return;
       }
-      await refreshSelected(targetId);
+      await refreshSelected(targetId, ticket.isCurrent);
       if (!ticket.isCurrent()) return;
       setMessage(publish ? 'Revision saved and published.' : 'Draft revision saved.');
       setEditorOpen(false);
@@ -184,7 +185,7 @@ export function TutorialsView() {
       if (!ticket.isCurrent()) return;
       const reason = caught instanceof Error ? caught.message : 'Action failed.';
       if (createdRevision) {
-        try { await refreshSelected(targetId); } catch { /* surface the publish failure clearly below */ }
+        try { await refreshSelected(targetId, ticket.isCurrent); } catch { /* surface the publish failure clearly below */ }
         if (!ticket.isCurrent()) return;
         setEditorOpen(false);
         setError(`Draft revision v${createdRevision.revision} was saved, but publishing failed: ${reason} Publish v${createdRevision.revision} from revision history without creating a duplicate.`);

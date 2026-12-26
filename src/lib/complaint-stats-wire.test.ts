@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { complaintScope } from '@/test/complaint-mutation-fixture';
 import { statsDocument, statsFixture, statsTotal, type StatsFixture } from '@/test/complaint-stats-fixture';
 import { ComplaintReadWireError } from './complaint-read-wire';
+import { LIVE_SCOPE_ID } from './complaint-scope';
 import { decodeComplaintAdminStats } from './complaint-stats-wire';
 
 const bytes = (value: string) => new TextEncoder().encode(value);
@@ -143,7 +144,9 @@ describe('closed lossless scope-wide complaint statistics wire contract', () => 
     ]) expect(() => decodeComplaintAdminStats(complaintScope, response)).toThrow(ComplaintReadWireError);
     for (const malformed of [raw + 'null', raw.slice(0, -1), raw.slice(0, -1) + ',}', `[${raw}]`, '\uFEFF' + raw,
       raw.replace('"Synthetic version"', '[]'), raw.replace('"Synthetic version"', '"bad\\x20escape"'), raw.replace('"Synthetic version"', '"raw\nnewline"')]) refuses(malformed);
-    for (const scope of ['00000000-0000-0000-0000-000000000000', 'ABCDEFAB-1234-4234-8234-123456789ABC', `${complaintScope}&text=private`, '33333333-3333-4333-8333-333333333333']) {
+    const live = statsFixture(); live.dataScopeId = LIVE_SCOPE_ID;
+    expect(decodeComplaintAdminStats(LIVE_SCOPE_ID, { ...metadata, body: bytes(statsDocument(live)) }).dataScopeId).toBe(LIVE_SCOPE_ID);
+    for (const scope of ['12345678-1234-3234-8234-123456789abc', 'ABCDEFAB-1234-4234-8234-123456789ABC', `${complaintScope}&text=private`, '33333333-3333-4333-8333-333333333333']) {
       expect(() => decodeComplaintAdminStats(scope, { ...metadata, body })).toThrow(ComplaintReadWireError);
     }
     try { decodeComplaintAdminStats(complaintScope, { ...metadata, body: bytes('{"private":"never echo"}') }); }

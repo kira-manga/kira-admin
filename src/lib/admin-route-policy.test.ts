@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { adminRouteAllowed, isComplaintDetailQuery, isComplaintMutationPath, isMutatingMethod, routeNeedsStepUp } from './admin-route-policy';
+import { LIVE_SCOPE_ID } from './complaint-scope';
 
 describe('admin BFF route policy', () => {
   it('admits only literal read-only stats with the existing canonical TEST scope grammar and no approval requirement', () => {
@@ -13,6 +14,7 @@ describe('admin BFF route policy', () => {
       expect(adminRouteAllowed(path, 'GET')).toBe(false);
     }
     expect(isComplaintDetailQuery('?dataScopeId=22222222-2222-4222-8222-222222222222')).toBe(true);
+    expect(isComplaintDetailQuery(`?dataScopeId=${LIVE_SCOPE_ID}`)).toBe(true);
     expect(isComplaintDetailQuery('?dataScopeId=22222222-2222-4222-8222-222222222222&limit=50')).toBe(false);
   });
   it('admits only the literal POST search path, with CSRF classification but no proof requirement', () => {
@@ -56,6 +58,7 @@ describe('admin BFF route policy', () => {
     expect(adminRouteAllowed(['complaints', id], 'GET')).toBe(true);
     expect(routeNeedsStepUp(['complaints', id], 'GET')).toBe(false);
     expect(isComplaintDetailQuery(`?dataScopeId=${scope}`)).toBe(true);
+    expect(isComplaintDetailQuery(`?dataScopeId=${LIVE_SCOPE_ID}`)).toBe(true);
     for (const method of ['POST', 'PATCH', 'PUT', 'HEAD']) {
       expect(adminRouteAllowed(['complaints', id], method)).toBe(false);
     }
@@ -63,7 +66,7 @@ describe('admin BFF route policy', () => {
       ['complaints', id, 'closure'], ['complaints', id, ''], ['complaints', id.toUpperCase()], ['complaints', `${id}\n`]]) {
       expect(adminRouteAllowed(path, 'GET')).toBe(false);
     }
-    for (const query of ['', `?dataScopeId=${id}`, '?dataScopeId=00000000-0000-0000-0000-000000000000',
+    for (const query of ['', `?dataScopeId=${id}`, '?dataScopeId=12345678-1234-1234-8234-123456789abc',
       `?dataScopeId=${scope.toUpperCase()}`, `?dataScopeId=${scope}&dataScopeId=${scope}`, `?dataScopeId=${scope}&extra=1`,
       `?dataScopeId=%38${scope.slice(1)}`, `?dataScopeId=${scope}\n`]) {
       expect(isComplaintDetailQuery(query)).toBe(false);

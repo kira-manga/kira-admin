@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fixtureCsrf, fixtureGeneration, seedClientSession } from '@/test/auth-fixture';
 import { captureAdminSession } from './client-api';
 import { ComplaintReadClientError, fetchComplaintAdminDetail, type ComplaintAdminDetailRequest, type ComplaintReadClientReason } from './complaint-read-client';
+import { LIVE_SCOPE_ID } from './complaint-scope';
 
 const id = '12345678-1234-4234-8234-123456789abc';
 const scope = '87654321-1234-4234-8234-123456789abc';
@@ -113,7 +114,13 @@ describe('same-origin complaint detail client', () => {
   });
 
   it('refuses bad local scope/ID before fetch and delegates success integrity to the existing decoder', async () => {
-    for (const input of [request({ id: id.toUpperCase() }), request({ dataScopeId: '00000000-0000-0000-0000-000000000000' }), request({ dataScopeId: `${scope}&extra=1` })]) {
+    fetchMock.mockResolvedValueOnce(response());
+    expect((await fetchComplaintAdminDetail(request({ dataScopeId: LIVE_SCOPE_ID }))).item.id).toBe(id);
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][0]).toBe(`/api/backend/complaints/${id}?dataScopeId=${LIVE_SCOPE_ID}`);
+    fetchMock.mockReset();
+
+    for (const input of [request({ id: id.toUpperCase() }), request({ dataScopeId: '12345678-1234-3234-8234-123456789abc' }), request({ dataScopeId: `${scope}&extra=1` })]) {
       await refusal('INVALID_RESPONSE', fetchComplaintAdminDetail(input));
     }
     expect(fetchMock).not.toHaveBeenCalled();

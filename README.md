@@ -163,6 +163,18 @@ No ADMIN password or backend JWT is deployed with the dashboard. Operators authe
 existing backend login; the BFF keeps the resulting short-lived credentials in secure HTTP-only
 cookies.
 
+Optional runtime toggles (leave unset in standard HTTPS production deployments):
+
+- `KIRA_ADMIN_COMPLAINTS_ENABLED`: `true` or `false` (defaults to `true` when unset). Controls
+  whether the Complaints workspace and BFF complaint routes are enabled.
+- `KIRA_ADMIN_ALLOW_HTTP`: set to `true` only for non-TLS HTTP local development or container smoke
+  checks. Omits `upgrade-insecure-requests` from the per-request nonce CSP and disables `Secure`
+  cookie requirements (which also happens automatically when `NODE_ENV !== 'production'` or
+  `KIRA_ADMIN_ORIGIN` starts with `http://`).
+- `KIRA_ADMIN_SECURE_COOKIES`: set to `false` only to opt out of `Secure` / `__Host-` / `__Secure-`
+  session and step-up proof cookies in non-TLS production environments; defaults to secure cookies in
+  production over HTTPS.
+
 ### Admin session and approval identity
 
 `KIRA_ADMIN_SESSION_SECRET` is required **at runtime**: 32–64 independently random bytes, encoded as
@@ -457,27 +469,37 @@ No client-IP form field, browser configuration or new secret is introduced.
 
 ## Live catalog view and post-deploy smoke
 
-**View live catalog** opens the same-origin /api/catalog/manifest endpoint in a new tab.
-Its fixed server-only GET fetches /api/v2/source-config/manifest using KIRA_BACKEND_URL;
-the browser never receives that origin, and the proxy does not forward admin credentials.
-It preserves the signed manifest bytes and public integrity headers, including conditional 304
-responses, but disables caching for this operator view.
+**View live catalog** opens the same-origin `/api/catalog/manifest?sessionGeneration=<G>` endpoint
+in a new tab. It requires a valid signed admin session cookie paired with its matching session
+generation selector (`?sessionGeneration=<G>` for new-tab navigation or the
+`X-Kira-Session-Generation` header for fetch callers); unauthenticated, legacy, or mismatched
+requests fail closed before contacting the backend (HTTP 401 with
+`WWW-Authenticate: KiraSession realm="kira-admin-bff"` or HTTP 400 for malformed selectors).
+Its fixed server-only GET fetches `/api/v1/admin/documents/latest/manifest` using `KIRA_BACKEND_URL`
+with the verified admin bearer token; the browser never receives that origin or bearer credential.
+It preserves the signed manifest bytes and allowlisted integrity headers, including conditional 304
+responses, while enforcing `Cache-Control: no-store, no-transform` and
+`X-Content-Type-Options: nosniff`.
 
-The view has a **1,048,576-byte decoded-body limit** and a **10-second fetch-and-body deadline**.
-This is a proxy-local display budget, not a backend publication limit: larger valid manifests
-return a generic 502 through this view. A no-publication 404, upstream/configuration failure 502,
-or timeout 504 is not successful release verification. Do not create a publication or fall back
-to an unrelated route just to make smoke pass.
+The view has a **5 MiB (5,242,880-byte) decoded-body limit** and a **10-second fetch-and-body
+deadline**. This is a proxy-local display budget, not a backend publication limit: larger valid
+manifests return a generic 502 through this view. A no-publication 404, upstream/configuration
+failure 502, or timeout 504 is not successful release verification. Do not create a publication or
+fall back to an unrelated route just to make smoke pass.
 
-After a separately authorized deployment, set KIRA_ADMIN_ORIGIN to the exact public admin origin
-without a trailing slash and make one bounded, read-only request (no credentials or redirects):
+After a separately authorized deployment, set `KIRA_ADMIN_ORIGIN` to the exact public admin origin
+without a trailing slash and first verify fail-closed unauthenticated access (no credentials or
+redirects):
 
-    curl --fail --silent --show-error --max-time 15 --dump-header - --output /dev/null \
+    curl --silent --show-error --max-time 15 --dump-header - --output /dev/null \
       "$KIRA_ADMIN_ORIGIN/api/catalog/manifest"
 
-Require HTTP 200, application/json, ETag and X-Config-Checksum, with no-store/no-transform and
-nosniff headers. Then click the actual shell link: it must open the same-origin JSON in a new tab,
-show catalogRevision and sources, and never expose the backend origin or the obsolete v1/catalog
+Require HTTP 401, `WWW-Authenticate: KiraSession realm="kira-admin-bff"`, `Cache-Control: no-store,
+no-transform`, and `X-Content-Type-Options: nosniff` without exposing the backend origin. Then sign
+in as an administrator and click the actual shell **View live catalog** link: it must open the
+same-origin `/api/catalog/manifest?sessionGeneration=<G>` JSON in a new tab with HTTP 200,
+`application/json`, `ETag`, `X-Config-Checksum`, `no-store, no-transform`, and `nosniff`, show
+`catalogRevision` and `sources`, and never expose the backend origin or the obsolete `v1/catalog`
 404. Do not paste production response bodies into issues or build logs. Deployment/publication
 prerequisites remain external verification; the existing container root-page smoke alone does not
 exercise this endpoint.

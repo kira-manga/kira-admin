@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 
-import { act } from 'react';
+import { act, useRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AdminCategory, AdminSession, AdminTutorial, AuditEntry, CategoryRevision, SourceCapabilities, SourceChangeset, SourceDraft, SourceHead, SourceRevision, TutorialMedia, TutorialRevision } from '@/lib/types';
+import { useDialogFocusTrap } from '@/lib/use-dialog-focus-trap';
 import { seedClientSession } from '@/test/auth-fixture';
 import { AdminShell } from './admin-shell';
 import { AuditView } from './audit-view';
@@ -57,6 +58,17 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+function TrappedDialog({ label, firstLabel, lastLabel }: { label: string; firstLabel: string; lastLabel: string }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocusTrap(dialogRef, true);
+  return (
+    <div ref={dialogRef} role="dialog" aria-modal="true" aria-label={label}>
+      <button type="button">{firstLabel}</button>
+      <button type="button">{lastLabel}</button>
+    </div>
+  );
+}
 
 describe('formatDate guard', () => {
   it('returns an em dash instead of throwing on invalid date inputs', () => {
@@ -561,5 +573,47 @@ describe('dialog keyboard and editor validation hardening', () => {
     await act(async () => { root.render(<div />); });
     expect(document.activeElement).toBe(trigger);
     trigger.remove();
+  });
+
+  it('scopes Tab focus trapping to only the topmost mounted dialog when sibling dialogs overlap', async () => {
+    await act(async () => {
+      root.render(
+        <>
+          <TrappedDialog label="Outer editor" firstLabel="Outer first" lastLabel="Outer last" />
+          <TrappedDialog label="Inner step-up" firstLabel="Inner first" lastLabel="Inner last" />
+        </>,
+      );
+    });
+
+    const buttons = [...container.querySelectorAll<HTMLButtonElement>('button')];
+    const outerFirst = buttons.find((button) => button.textContent === 'Outer first')!;
+    const outerLast = buttons.find((button) => button.textContent === 'Outer last')!;
+    const innerFirst = buttons.find((button) => button.textContent === 'Inner first')!;
+    const innerLast = buttons.find((button) => button.textContent === 'Inner last')!;
+
+    expect(document.activeElement).toBe(innerFirst);
+
+    // Tab from Inner last wraps to Inner first without being hijacked by Outer editor's listener.
+    innerLast.focus();
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(innerFirst);
+
+    // Shift+Tab from Inner first wraps to Inner last.
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(innerLast);
+
+    // Unmounting the inner dialog restores focus trapping to the outer dialog.
+    await act(async () => {
+      root.render(<TrappedDialog label="Outer editor" firstLabel="Outer first" lastLabel="Outer last" />);
+    });
+    outerLast.focus();
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(outerFirst);
   });
 });

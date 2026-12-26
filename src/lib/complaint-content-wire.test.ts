@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createComplaintContentDraft, prepareComplaintContentEdit, type PreparedComplaintContentEdit } from './complaint-content-editor';
 import { ComplaintContentWireError, decodeComplaintContentApplied, prepareComplaintContentRequest } from './complaint-content-wire';
+import { LIVE_SCOPE_ID } from './complaint-scope';
 
 const id = '12345678-1234-5234-8234-123456789abc';
 const scope = 'a9439d39-0ef2-4d30-8eb6-324486a9d36e';
@@ -65,9 +66,12 @@ describe('dormant Admin content wire boundary', () => {
     rejects(() => prepareComplaintContentRequest(forged, scope), 'INVALID_CAPTURE');
   });
 
-  it('refuses scope/path injection, LIVE scope, invalid keys and weak/wrong/overflowing preconditions', () => {
+  it('accepts LIVE scope for dataScopeId while refusing scope/path injection, invalid keys and weak/wrong/overflowing preconditions', () => {
     const saved = capture();
-    for (const invalid of [scope.toUpperCase(), `${scope}&other=true`, '00000000-0000-0000-0000-000000000000', id, `${scope}\n`]) {
+    const liveRequest = prepareComplaintContentRequest(saved, LIVE_SCOPE_ID);
+    expect(liveRequest.dataScopeId).toBe(LIVE_SCOPE_ID);
+    expect(liveRequest.path).toBe(`/api/v1/admin/complaints/${id}/content?dataScopeId=${LIVE_SCOPE_ID}`);
+    for (const invalid of [scope.toUpperCase(), `${scope}&other=true`, '12345678-1234-3234-8234-123456789abc', id, `${scope}\n`]) {
       rejects(() => prepareComplaintContentRequest(saved, invalid), 'INVALID_CAPTURE');
     }
     for (const actionTag of [`W/${tag('1')}`, '*', tag('0'), tag('01'), tag('9223372036854775808'), `${tag('1')}\n`, tag('1').replace(id, key)]) {
@@ -75,6 +79,7 @@ describe('dormant Admin content wire boundary', () => {
       rejects(() => prepareComplaintContentRequest(forged, scope), 'INVALID_CAPTURE');
     }
     rejects(() => prepareComplaintContentRequest({ ...saved, idempotencyKey: id }, scope), 'INVALID_CAPTURE');
+    rejects(() => prepareComplaintContentRequest({ ...saved, idempotencyKey: LIVE_SCOPE_ID }, scope), 'INVALID_CAPTURE');
     const forgedTarget = { ...saved, base: { ...saved.base, id: `${id}/status` } } as PreparedComplaintContentEdit;
     rejects(() => prepareComplaintContentRequest(forgedTarget, scope), 'INVALID_CAPTURE');
   });

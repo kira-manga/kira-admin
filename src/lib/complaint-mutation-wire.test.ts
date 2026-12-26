@@ -62,6 +62,33 @@ describe('ordinary complaint connection wire, beyond the existing request/Long m
     expect(decodeComplaintMutationOutcome(mutationRequest(), await metadata(response))).toEqual({ kind });
   });
 
+  it('accepts X-Kira-Admin-Step-Up-Consumed: true on post-consumption validation/idempotency problems while rejecting it on 401/403 and duplicate headers', async () => {
+    expect(decodeComplaintMutationOutcome(mutationRequest(), await metadata(
+      problemResponse('VALIDATION_FAILED', 400, { [complaintReceiptHeader]: 'true' }),
+    ))).toEqual({ kind: 'unknown' });
+    expect(decodeComplaintMutationOutcome(mutationRequest(), await metadata(
+      problemResponse('IDEMPOTENCY_KEY_REUSED', 409, { [complaintReceiptHeader]: 'true' }),
+    ))).toEqual({ kind: 'key-reused' });
+    expect(decodeComplaintMutationOutcome(mutationRequest(), await metadata(
+      problemResponse('IDEMPOTENCY_IN_PROGRESS', 409, { 'Retry-After': '1', [complaintReceiptHeader]: 'true' }),
+    ))).toEqual({ kind: 'in-progress' });
+
+    for (const [code, status] of [['UNAUTHORIZED', 401], ['ADMIN_STEP_UP_REQUIRED', 401], ['FORBIDDEN', 403]] as const) {
+      const consumedAuth = await metadata(problemResponse(code, status, { [complaintReceiptHeader]: 'true' }));
+      expect(() => decodeComplaintMutationOutcome(mutationRequest(), consumedAuth)).toThrow('UNCONFIRMED_RESPONSE');
+    }
+    for (const [code, status] of [
+      ['VALIDATION_FAILED', 400],
+      ['IDEMPOTENCY_KEY_REUSED', 409],
+      ['IDEMPOTENCY_IN_PROGRESS', 409],
+    ] as const) {
+      const headers: Record<string, string> = { [complaintReceiptHeader]: 'true, true' };
+      if (code === 'IDEMPOTENCY_IN_PROGRESS') headers['Retry-After'] = '1';
+      const dup = await metadata(problemResponse(code, status, headers));
+      expect(() => decodeComplaintMutationOutcome(mutationRequest(), dup)).toThrow('UNCONFIRMED_RESPONSE');
+    }
+  });
+
   it('recognizes the disabled404 as unavailable rather than a terminal target rejection', async () => {
     const response = new Response('{"type":"about:blank","title":"Not Found","status":404,"detail":"Not found."}', {
       status: 404, headers: { 'Content-Type': 'application/problem+json', 'X-Kira-Complaint-Contract': '1' },

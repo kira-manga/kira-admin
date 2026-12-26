@@ -11,6 +11,8 @@ const FOCUSABLE_SELECTOR = [
   '[tabindex]:not([tabindex="-1"])',
 ].join(', ');
 
+const activeTrapStack: HTMLElement[] = [];
+
 function focusableElements(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
     (element) => element.tabIndex !== -1 && !element.hasAttribute('disabled') && element.getAttribute('aria-hidden') !== 'true',
@@ -24,6 +26,7 @@ export function useDialogFocusTrap(ref: RefObject<HTMLElement | null>, active: b
     const container = ref.current;
     if (!container) return;
 
+    activeTrapStack.push(container);
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
     if (!container.contains(document.activeElement)) {
@@ -35,7 +38,7 @@ export function useDialogFocusTrap(ref: RefObject<HTMLElement | null>, active: b
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Tab') return;
       const currentContainer = ref.current;
-      if (!currentContainer) return;
+      if (!currentContainer || activeTrapStack[activeTrapStack.length - 1] !== currentContainer) return;
       const items = focusableElements(currentContainer);
       if (items.length === 0) {
         event.preventDefault();
@@ -58,6 +61,8 @@ export function useDialogFocusTrap(ref: RefObject<HTMLElement | null>, active: b
     document.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('keydown', onKeyDown);
+      const index = activeTrapStack.lastIndexOf(container);
+      if (index !== -1) activeTrapStack.splice(index, 1);
       if (previousFocus && previousFocus.isConnected && typeof previousFocus.focus === 'function') {
         previousFocus.focus();
       }

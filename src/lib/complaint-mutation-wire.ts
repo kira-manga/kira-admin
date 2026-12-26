@@ -1,4 +1,5 @@
 import { prepareComplaintClosureReason, prepareComplaintEditedBody, prepareComplaintOrdinaryContent, type ComplaintContentType } from './complaint-content-editor';
+import { isComplaintDataScopeId } from './complaint-scope';
 
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const canonicalUuid = new RegExp(`^${uuid}$`);
@@ -46,7 +47,7 @@ export function prepareComplaintMutationRequest(
 ): ComplaintMutationRequest {
   const invalid = (): never => { throw new ComplaintMutationWireError('INVALID_CAPTURE'); };
   if (operation !== 'content' && operation !== 'status' && operation !== 'closure' && operation !== 'delete') invalid();
-  if (!isTestUuid(dataScopeId) || !isTestUuid(idempotencyKey) || !isUuid(targetId)) invalid();
+  if (!isComplaintDataScopeId(dataScopeId) || !isTestUuid(idempotencyKey) || !isUuid(targetId)) invalid();
   const baseVersion = complaintActionVersion(targetId, actionTag);
   if (new TextEncoder().encode(body).byteLength > 16_384 || operation === 'delete' && body !== '') invalid();
   const suffix = operation === 'delete' ? '' : `/${operation}`;
@@ -204,6 +205,7 @@ const problemStatus = {
 } as const;
 const titles: Record<number, string> = { 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 409: 'Conflict', 412: 'Precondition Failed', 413: 'Payload Too Large', 415: 'Unsupported Media Type', 428: 'Precondition Required', 429: 'Too Many Requests', 500: 'Internal Server Error', 503: 'Service Unavailable' };
 const terminalCodes = new Set(['COMPLAINT_NOT_FOUND', 'COMPLAINT_INVALID_TRANSITION', 'COMPLAINT_NO_CHANGE', 'COMPLAINT_DELETION_PENDING', 'PRECONDITION_FAILED']);
+const postConsumptionCodes = new Set([...terminalCodes, 'VALIDATION_FAILED', 'IDEMPOTENCY_KEY_REUSED', 'IDEMPOTENCY_IN_PROGRESS']);
 export type ComplaintMutationOutcome = Readonly<
   | { kind: 'applied'; id: string; version: string; actionTag: string }
   | { kind: 'deleted'; id: string }
@@ -247,7 +249,7 @@ export function decodeComplaintMutationProblem(response: ComplaintMutationRespon
   const code = Object.entries(problemStatus).find(([code, status]) => status === response.status && raw === JSON.stringify({
     type: 'about:blank', title: titles[status], status, errors: [{ code, message: 'Complaint request refused.' }],
   }))?.[0];
-  if (!code || response.consumed === 'true' && !terminalCodes.has(code) && ![500, 503].includes(response.status)) return invalid();
+  if (!code || response.consumed === 'true' && !postConsumptionCodes.has(code) && ![500, 503].includes(response.status)) return invalid();
   if (code === 'IDEMPOTENCY_IN_PROGRESS' && response.retryAfter !== '1') invalid();
   if (terminalCodes.has(code) && response.consumed === 'true') return { kind: 'rejected', code };
   if (code === 'ADMIN_STEP_UP_REQUIRED') return { kind: 'step-up-required' };

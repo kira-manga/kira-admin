@@ -71,7 +71,11 @@ def tar_bytes(name, content):
 
 def smoke_headers():
     return {
-        'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; object-src 'none'",
+        'Content-Security-Policy': (
+            "default-src 'self'; frame-ancestors 'none'; object-src 'none'; "
+            "style-src 'self' 'unsafe-inline'; "
+            "script-src 'self' 'nonce-AAAAAAAAAAAAAAAAAAAAAA==' 'strict-dynamic'"
+        ),
         'X-Content-Type-Options': 'nosniff',
         'X-Frame-Options': 'DENY',
         'Referrer-Policy': 'no-referrer',
@@ -1015,15 +1019,33 @@ class SmokeProbeTests(OfflineCase):
             self.assertTrue(response.closed)
 
     def test_smoke_fails_closed_when_required_security_headers_are_missing_or_x_powered_by_present(self):
-        for mutation in ('missing-corp', 'missing-nosniff', 'powered-by'):
+        for mutation in ('missing-corp', 'missing-nosniff', 'powered-by', 'missing-script-src',
+                         'missing-script-nonce', 'missing-strict-dynamic', 'unsafe-inline-script'):
             with self.subTest(mutation=mutation), self.probe_fixture() as (image, sleeps, _alarms):
                 headers = smoke_headers()
                 if mutation == 'missing-corp':
                     del headers['Cross-Origin-Resource-Policy']
                 elif mutation == 'missing-nosniff':
                     headers['X-Content-Type-Options'] = 'sniff'
-                else:
+                elif mutation == 'powered-by':
                     headers['X-Powered-By'] = 'Next.js'
+                elif mutation == 'missing-script-src':
+                    headers['Content-Security-Policy'] = "default-src 'self'; frame-ancestors 'none'; object-src 'none'"
+                elif mutation == 'missing-script-nonce':
+                    headers['Content-Security-Policy'] = (
+                        "default-src 'self'; frame-ancestors 'none'; "
+                        "script-src 'self' 'strict-dynamic'"
+                    )
+                elif mutation == 'missing-strict-dynamic':
+                    headers['Content-Security-Policy'] = (
+                        "default-src 'self'; frame-ancestors 'none'; "
+                        "script-src 'self' 'nonce-AAAAAAAAAAAAAAAAAAAAAA=='"
+                    )
+                else:
+                    headers['Content-Security-Policy'] = (
+                        "default-src 'self'; frame-ancestors 'none'; "
+                        "script-src 'self' 'nonce-AAAAAAAAAAAAAAAAAAAAAA==' 'strict-dynamic' 'unsafe-inline'"
+                    )
                 response = io.BytesIO()
                 response.status = 200
                 response.headers = headers
